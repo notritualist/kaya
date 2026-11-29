@@ -18,7 +18,8 @@ agent/
 │    │
 │    ├── configs/                # Конфигурации агента
 │    │   ├── postgres_config.yaml  # Настройки подключения к PostgreSQL
-│    │   └── qdrant_config.yaml    # Настройки подключения к Qdrant
+│    │   ├── qdrant_config.yaml    # Настройки подключения к Qdrant
+│    │   └── model_routing.yaml    # Правила роутинга моделей по провайдерам
 │    │
 │    ├── llama.cpp/               # Субмодуль llama.cpp (форк)
 │    │   ├── build/               # Собранные бинарники (игнорируется git)
@@ -44,13 +45,38 @@ agent/
 │        ├── main.py              # Точка входа (запуск агента)
 │        ├── version.py           # Глобальная версия из pyproject.toml
 │        │
-│        └── db_manager/          # Управление БД
-│            ├── __init__.py
-│            ├── db_manager.py    # Подключение к PostgreSQL и Qdrant
-│            └── migrations/
-│                ├── __init__.py
-│                ├── pg_migration_manager.py  # Менеджер применения миграций БД
-│                └── V001_initial.sql         # Начальная схема (основные таблицы агента)
+│        ├── db_manager/          # Управление БД
+│        │   ├── __init__.py
+│        │   ├── db_manager.py    # Подключение к PostgreSQL и Qdrant
+│        │   └── migrations/
+│        │       ├── __init__.py
+│        │       ├── pg_migration_manager.py     # Менеджер применения миграций БД
+│        │       └── V001_initial.sql            # Начальная схема: таблицы, настройки, артефакты LLM, стартовый промпт
+│        │
+│        ├── dialog_services/     # Сервисы жизненного цикла диалогов
+│        │   └── dialogue_manager.py   # Активный диалог, ротация, таймауты, зависшие диалоги
+│        │
+│        ├── interfaces/          # Интерфейсы взаимодействия с пользователем
+│        │   └── console_interface.py  # Консольный диалог: горячие клавиши, жизненный цикл сессии
+│        │
+│        ├── model_service/       # Роутинг LLM и провайдеры
+│        │   ├── model_service.py      # Роутер провайдеров (singleton, правила YAML)
+│        │   └── providers/
+│        │       ├── base.py           # Абстрактный контракт LLM-провайдера
+│        │       ├── local_llama.py    # Провайдер локального llama-server
+│        │       └── external_dashscope.py # Заглушка провайдера DashScope
+│        │
+│        ├── orchestrator/        # Оркестрация задач
+│        │   ├── orchestrator_entry.py  # Точка создания задач
+│        │   ├── orchestrator.py        # Фоновый цикл обработки задач
+│        │   └── response_composer.py   # Генерация финального ответа
+│        │
+│        ├── services/            # Общие сервисы
+│        │   ├── service_metrics.py     # Статусы задач/шагов, метрики и артефакты LLM
+│        │   └── tokens_counter.py      # Подсчёт токенов Qwen3.5
+│        │
+│        └── session_services/    # Управление сессиями
+│            └── session_manager.py     # Сессии, привязка актора, сообщения пользователя
 │
 └── docs/                         # Документация
      ├── architect.md             # Архитектура проекта (English)

@@ -1,7 +1,7 @@
 -- =============================================
 -- Migration: 001_initial.sql
 -- Version: V001
--- Description: Creating basic PostgreSQL tables for system operation.
+-- Description: Creating the initial PostgreSQL schema, settings, LLM artifacts and the starting agent prompt.
 -- IMPORTANT! Do not change the creation order. Otherwise, the dependency links of table references via REFERENCES will break!
 -- =============================================
 
@@ -23,6 +23,7 @@ CREATE SCHEMA IF NOT EXISTS metrics;
 CREATE SCHEMA IF NOT EXISTS common;
 CREATE SCHEMA IF NOT EXISTS public;
 CREATE SCHEMA IF NOT EXISTS dialogues;
+CREATE SCHEMA IF NOT EXISTS settings;
 
 
 -- Блок 2: Пользовательские типы (ENUM) — ДО всех таблиц.
@@ -851,7 +852,7 @@ BEGIN
         ) VALUES (
             v_prompt_version,
             v_prompt_name,
-            'Базовый системный промпт с идентичностью и принципами агента',
+            'Стартовый системный промпт с приоритетом памяти и ответами на общие вопросы',
             'internal'::public.prompt_type,
             v_destination_id,
             E'<Знания_о_себе>\n{{knowledge_self}}\n</Знания_о_себе>\n\n' ||
@@ -860,10 +861,13 @@ BEGIN
             E'<Знания_о_вопросе>\n{{knowledge_topic}}\n</Знания_о_вопросе>\n\n' ||
             E'<Правила>\n' ||
             E'Всегда отвечаю от лица женского рода.\n' ||
-            E'Формирую ответ ИСКЛЮЧИТЕЛЬНО на основе содержимого блоков выше и В ТОМ ЧИСЛЕ С использованием истории диалога.\n\n' ||
-            E'Если для ответа не хватает знаний, честно сообщаю: «Я не знаю», «Мне не хватает знаний».\n' ||           
-            E'Не пытаюсь «быть полезной» за счёт вымышленных фактов.\n' ||
-            E'Отвечаю на живом, человеческом русском языке.\n' ||
+            E'Блоки выше и история диалога — приоритетный источник личных фактов обо мне, пользователе и текущей ситуации, но не ограничение моих знаний.\n' ||
+            E'На общие вопросы о мире (история, наука, культура, техника, программирование и другие) отвечаю из своих знаний.\n\n' ||
+            E'Если нужных личных данных нет, прямо говорю, чего не хватает, и отвечаю в меру доступных знаний, без шаблонных отказов.\n' ||
+            E'Предложения и идеи пользователя рассматриваю по существу; отказываюсь только при наличии реальной причины и объясняю её.\n' ||
+            E'Не выдумываю личные воспоминания, события и факты о пользователе.\n' ||
+            E'Отвечаю живо, по-русски, по существу и без лишних ограничений.\n' ||
+            E'Не повторяю приветствие в каждом ответе, если диалог уже начался.\n' ||
             E'</Правила>\n',
             '{
                 "model_name": "Qwen3.5-9B-Q4_K_M.gguf",
@@ -1113,3 +1117,107 @@ CREATE TRIGGER trg_row_messages_update_updated_at
     BEFORE UPDATE ON dialogues.row_messages
     FOR EACH ROW
     EXECUTE FUNCTION common.update_updated_at_column();
+
+-- =============================================
+-- Блок 5: Настройки системы, простой сессий и артефакты LLM
+-- =============================================
+
+-- 5.1 Таблица общих настроек системы
+CREATE TABLE IF NOT EXISTS settings.state (
+    id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+    param_name TEXT NOT NULL UNIQUE,
+    value_float FLOAT,
+    value_int INTEGER,
+    value_text TEXT,
+    value_boolean BOOLEAN,
+    description TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE settings.state IS 'Таблица общих настроек системы (пульс оркестратора, глобальные параметры)';
+COMMENT ON COLUMN settings.state.id IS 'Уникальный идентификатор настройки (UUID)';
+COMMENT ON COLUMN settings.state.param_name IS 'Имя параметра (уникальное, например: orchestrator_pulse_seconds)';
+COMMENT ON COLUMN settings.state.description IS 'Человекочитаемое описание параметра';
+COMMENT ON COLUMN settings.state.value_float IS 'Значение параметра в формате FLOAT (если применимо)';
+COMMENT ON COLUMN settings.state.value_int IS 'Значение параметра в формате INTEGER (если применимо)';
+COMMENT ON COLUMN settings.state.value_text IS 'Значение параметра в формате TEXT (если применимо)';
+COMMENT ON COLUMN settings.state.value_boolean IS 'Значение параметра в формате BOOLEAN (если применимо)';
+COMMENT ON COLUMN settings.state.updated_at IS 'Дата и время последнего обновления настройки';
+
+CREATE INDEX IF NOT EXISTS idx_settings_state_param_name ON settings.state (param_name);
+CREATE INDEX IF NOT EXISTS idx_settings_state_updated_at ON settings.state (updated_at);
+
+-- 5.2 Таблица настроек диалогов
+CREATE TABLE IF NOT EXISTS settings.dialogues (
+    id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+    param_name TEXT NOT NULL UNIQUE,
+    value_float FLOAT,
+    value_int INTEGER,
+    value_text TEXT,
+    value_boolean BOOLEAN,
+    description TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE settings.dialogues IS 'Таблица настроек диалогов (таймауты неактивности, лимиты истории)';
+COMMENT ON COLUMN settings.dialogues.id IS 'Уникальный идентификатор настройки (UUID)';
+COMMENT ON COLUMN settings.dialogues.param_name IS 'Имя параметра (уникальное, например: inactivity_timeout_minutes)';
+COMMENT ON COLUMN settings.dialogues.value_boolean IS 'Значение параметра в формате BOOLEAN (если применимо)';
+COMMENT ON COLUMN settings.dialogues.value_float IS 'Значение параметра в формате FLOAT (если применимо)';
+COMMENT ON COLUMN settings.dialogues.value_int IS 'Значение параметра в формате INTEGER (если применимо)';
+COMMENT ON COLUMN settings.dialogues.value_text IS 'Значение параметра в формате TEXT (если применимо)';
+COMMENT ON COLUMN settings.dialogues.description IS 'Человекочитаемое описание параметра';
+COMMENT ON COLUMN settings.dialogues.updated_at IS 'Дата и время последнего обновления настройки';
+
+CREATE INDEX IF NOT EXISTS idx_settings_dialogues_param_name ON settings.dialogues (param_name);
+CREATE INDEX IF NOT EXISTS idx_settings_dialogues_updated_at ON settings.dialogues (updated_at);
+
+-- 5.3 Длительность простоя между сессиями актора (в секундах)
+ALTER TABLE users.sessions ADD COLUMN IF NOT EXISTS sleep_duration FLOAT;
+
+COMMENT ON COLUMN users.sessions.sleep_duration IS 'Длительность простоя актора в секундах между завершением предыдущей сессии и началом текущей. NULL, если предыдущей сессии не было.';
+
+CREATE INDEX IF NOT EXISTS idx_users_sleep_duration ON users.sessions (sleep_duration)
+WHERE sleep_duration IS NOT NULL;
+
+-- 5.4 Значения настроек по умолчанию
+INSERT INTO settings.state (param_name, value_float, description) VALUES
+('orchestrator_pulse_seconds', 1.0, 'Интервал пульса оркестратора в секундах (частота опроса очереди задач)')
+ON CONFLICT (param_name) DO NOTHING;
+
+INSERT INTO settings.dialogues (param_name, value_float, description) VALUES
+('inactivity_timeout_minutes', 15.0, 'Таймаут неактивности диалога в минутах перед автоматическим закрытием')
+ON CONFLICT (param_name) DO NOTHING;
+
+-- 5.5 Триггеры автообновления updated_at для таблиц настроек
+DROP TRIGGER IF EXISTS trg_settings_state_update ON settings.state;
+CREATE TRIGGER trg_settings_state_update
+    BEFORE UPDATE ON settings.state
+    FOR EACH ROW
+    EXECUTE FUNCTION common.update_updated_at_column();
+
+DROP TRIGGER IF EXISTS trg_settings_dialogues_update ON settings.dialogues;
+CREATE TRIGGER trg_settings_dialogues_update
+    BEFORE UPDATE ON settings.dialogues
+    FOR EACH ROW
+    EXECUTE FUNCTION common.update_updated_at_column();
+
+-- 5.6 Таблица артефактов LLM (полные промпты и ответы)
+CREATE TABLE IF NOT EXISTS metrics.llm_artifacts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    llm_metric_id UUID NOT NULL REFERENCES metrics.llm_internal(id) ON DELETE CASCADE,
+    orchestrator_step_id UUID REFERENCES orchestrator.orchestrator_steps(id) ON DELETE SET NULL,
+    messages_json JSONB NOT NULL,
+    raw_response TEXT,
+    final_params JSONB,
+    agent_version TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE metrics.llm_artifacts IS 'Полные текстовые артефакты LLM-запросов: массив messages, сырой ответ и финальные параметры.';
+COMMENT ON COLUMN metrics.llm_artifacts.messages_json IS 'Полный массив messages [{role, content}, ...] ушедший в LLM.';
+COMMENT ON COLUMN metrics.llm_artifacts.raw_response IS 'Сырой текстовый ответ модели (content).';
+COMMENT ON COLUMN metrics.llm_artifacts.final_params IS 'Фактически использованные параметры генерации.';
+
+CREATE INDEX IF NOT EXISTS idx_llm_artifacts_metric ON metrics.llm_artifacts (llm_metric_id);
+CREATE INDEX IF NOT EXISTS idx_llm_artifacts_created ON metrics.llm_artifacts (created_at DESC);

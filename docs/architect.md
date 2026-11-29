@@ -18,7 +18,8 @@ agent/
 │    │
 │    ├── configs/                # Agent configuration files
 │    │   ├── postgres_config.yaml  # PostgreSQL connection settings
-│    │   └── qdrant_config.yaml    # Qdrant connection settings
+│    │   ├── qdrant_config.yaml    # Qdrant connection settings
+│    │   └── model_routing.yaml    # Model-to-provider routing rules
 │    │
 │    ├── llama.cpp/               # llama.cpp submodule (fork)
 │    │   ├── build/               # Built binaries (ignored by git)
@@ -44,13 +45,38 @@ agent/
 │        ├── main.py              # Entry point (agent launch)
 │        ├── version.py           # Global version from pyproject.toml
 │        │
-│        └── db_manager/          # Database management
-│            ├── __init__.py
-│            ├── db_manager.py    # Connection to PostgreSQL and Qdrant
-│            └── migrations/
-│                ├── __init__.py
-│                ├── pg_migration_manager.py  # Database migration apply manager
-│                └── V001_initial.sql         # Initial schema (main agent tables)
+│        ├── db_manager/          # Database management
+│        │   ├── __init__.py
+│        │   ├── db_manager.py    # Connection to PostgreSQL and Qdrant
+│        │   └── migrations/
+│        │       ├── __init__.py
+│        │       ├── pg_migration_manager.py     # Database migration apply manager
+│        │       └── V001_initial.sql            # Initial schema: tables, settings, LLM artifacts, starting prompt
+│        │
+│        ├── dialog_services/     # Dialogue lifecycle services
+│        │   └── dialogue_manager.py   # Active dialogue, rotation, timeouts, dangling cleanup
+│        │
+│        ├── interfaces/          # User interaction interfaces
+│        │   └── console_interface.py  # Console dialogue: key bindings, session lifecycle
+│        │
+│        ├── model_service/       # LLM routing and providers
+│        │   ├── model_service.py      # Provider router (singleton, YAML rules)
+│        │   └── providers/
+│        │       ├── base.py           # Abstract LLM provider contract
+│        │       ├── local_llama.py    # Local llama-server provider
+│        │       └── external_dashscope.py # DashScope provider stub
+│        │
+│        ├── orchestrator/        # Task orchestration
+│        │   ├── orchestrator_entry.py  # Task creation entry point
+│        │   ├── orchestrator.py        # Background task loop
+│        │   └── response_composer.py   # Final response generation
+│        │
+│        ├── services/            # Shared services
+│        │   ├── service_metrics.py     # Task/step statuses, LLM metrics and artifacts
+│        │   └── tokens_counter.py      # Qwen3.5 token counting
+│        │
+│        └── session_services/    # Session management
+│            └── session_manager.py     # Sessions, actor binding, user messages
 │
 └── docs/                         # Documentation
      ├── architect.md             # Architecture documentation (English)
