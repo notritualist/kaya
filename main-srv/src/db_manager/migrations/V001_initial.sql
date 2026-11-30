@@ -1,7 +1,7 @@
 -- =============================================
 -- Migration: 001_initial.sql
 -- Version: V001
--- Description: Creating the initial PostgreSQL schema, settings, LLM artifacts and the starting agent prompt.
+-- Description: Creating the initial PostgreSQL schema, settings, token-budgeted history limit, LLM artifacts with CoT reference and the starting agent prompt.
 -- IMPORTANT! Do not change the creation order. Otherwise, the dependency links of table references via REFERENCES will break!
 -- =============================================
 
@@ -852,13 +852,12 @@ BEGIN
         ) VALUES (
             v_prompt_version,
             v_prompt_name,
-            'Стартовый системный промпт с приоритетом памяти и ответами на общие вопросы',
+            'Стартовый системный промпт с кэш-оптимальным порядком блоков',
             'internal'::public.prompt_type,
             v_destination_id,
+            -- Порядок блоков: сначала редко меняющиеся данные, затем часто меняющиеся.
+            -- Это улучшает переиспользование KV-кэша в llama.cpp.
             E'<Знания_о_себе>\n{{knowledge_self}}\n</Знания_о_себе>\n\n' ||
-            E'<Знания_о_пользователе>\n{{knowledge_user}}\n</Знания_о_пользователе>\n\n' ||
-            E'<Тема_диалога>\n{{dialogue_topic}}\n</Тема_диалога>\n\n' ||
-            E'<Знания_о_вопросе>\n{{knowledge_topic}}\n</Знания_о_вопросе>\n\n' ||
             E'<Правила>\n' ||
             E'Всегда отвечаю от лица женского рода.\n' ||
             E'Блоки выше и история диалога — приоритетный источник личных фактов обо мне, пользователе и текущей ситуации, но не ограничение моих знаний.\n' ||
@@ -868,7 +867,9 @@ BEGIN
             E'Не выдумываю личные воспоминания, события и факты о пользователе.\n' ||
             E'Отвечаю живо, по-русски, по существу и без лишних ограничений.\n' ||
             E'Не повторяю приветствие в каждом ответе, если диалог уже начался.\n' ||
-            E'</Правила>\n',
+            E'</Правила>\n\n' ||
+            E'<Знания_о_пользователе>\n{{knowledge_user}}\n</Знания_о_пользователе>\n\n' ||
+            E'<Знания_о_вопросе>\n{{knowledge_topic}}\n</Знания_о_вопросе>\n',
             '{
                 "model_name": "Qwen3.5-9B-Q4_K_M.gguf",
                 "temperature": 0.7,
@@ -1031,7 +1032,7 @@ COMMENT ON TABLE dialogues.dialogues IS 'Таблица логических д�
 COMMENT ON COLUMN dialogues.dialogues.id IS 'Уникальный идентификатор диалога';
 COMMENT ON COLUMN dialogues.dialogues.session_id IS 'Уникальный идентификатор сессии пользователя';
 COMMENT ON COLUMN dialogues.dialogues.actor_id IS 'ID пользователя (владельца). Используется для быстрого поиска без JOIN сессий';
-COMMENT ON COLUMN dialogues.dialogues.dialogue_topic IS 'Тема диалога. Обновляется в процессе активного диалога и по его завершению на основании контекста';
+COMMENT ON COLUMN dialogues.dialogues.dialogue_topic IS 'Тема диалога. Заполняется из первой реплики пользователя, обновляется в процессе активного диалога и по его завершению на основании контекста';
 COMMENT ON COLUMN dialogues.dialogues.status IS 'Статус: active - диалог идёт, completed - завершён';
 COMMENT ON COLUMN dialogues.dialogues.start_at IS 'Дата и время начала диалога';
 COMMENT ON COLUMN dialogues.dialogues.end_at IS 'Дата и время завершения диалога';
@@ -1161,7 +1162,7 @@ CREATE TABLE IF NOT EXISTS settings.dialogues (
 
 COMMENT ON TABLE settings.dialogues IS 'Таблица настроек диалогов (таймауты неактивности, лимиты истории)';
 COMMENT ON COLUMN settings.dialogues.id IS 'Уникальный идентификатор настройки (UUID)';
-COMMENT ON COLUMN settings.dialogues.param_name IS 'Имя параметра (уникальное, например: inactivity_timeout_minutes)';
+COMMENT ON COLUMN settings.dialogues.param_name IS 'Имя параметра (уникальное, например: inactivity_timeout_minutes, history_token_limit)';
 COMMENT ON COLUMN settings.dialogues.value_boolean IS 'Значение параметра в формате BOOLEAN (если применимо)';
 COMMENT ON COLUMN settings.dialogues.value_float IS 'Значение параметра в формате FLOAT (если применимо)';
 COMMENT ON COLUMN settings.dialogues.value_int IS 'Значение параметра в формате INTEGER (если применимо)';
@@ -1186,7 +1187,13 @@ INSERT INTO settings.state (param_name, value_float, description) VALUES
 ON CONFLICT (param_name) DO NOTHING;
 
 INSERT INTO settings.dialogues (param_name, value_float, description) VALUES
-('inactivity_timeout_minutes', 15.0, 'Таймаут неактивности диалога в минутах перед автоматическим закрытием')
+('inactivity_timeout_minutes', 30.0, 'Таймаут неактивности диалога в минутах перед автоматическим закрытием')
+ON CONFLICT (param_name) DO NOTHING;
+
+-- Лимит токенов на историю диалога. Значение читается в
+-- orchestrator.context_builder.load_history_token_limit().
+INSERT INTO settings.dialogues (param_name, value_int, description) VALUES
+('history_token_limit', 40000, 'Максимальный бюджет токенов на историю диалога')
 ON CONFLICT (param_name) DO NOTHING;
 
 -- 5.5 Триггеры автообновления updated_at для таблиц настроек
@@ -1209,15 +1216,20 @@ CREATE TABLE IF NOT EXISTS metrics.llm_artifacts (
     orchestrator_step_id UUID REFERENCES orchestrator.orchestrator_steps(id) ON DELETE SET NULL,
     messages_json JSONB NOT NULL,
     raw_response TEXT,
+    -- Ссылка на Chain-of-Thought в orchestrator.reasonings.
+    -- NULL, если модель не вернула рассуждения.
+    reasoning_id UUID REFERENCES orchestrator.reasonings(id) ON DELETE SET NULL,
     final_params JSONB,
     agent_version TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-COMMENT ON TABLE metrics.llm_artifacts IS 'Полные текстовые артефакты LLM-запросов: массив messages, сырой ответ и финальные параметры.';
+COMMENT ON TABLE metrics.llm_artifacts IS 'Полные текстовые артефакты LLM-запросов: массив messages, сырой ответ, ссылка на CoT и финальные параметры.';
 COMMENT ON COLUMN metrics.llm_artifacts.messages_json IS 'Полный массив messages [{role, content}, ...] ушедший в LLM.';
 COMMENT ON COLUMN metrics.llm_artifacts.raw_response IS 'Сырой текстовый ответ модели (content).';
+COMMENT ON COLUMN metrics.llm_artifacts.reasoning_id IS 'Ссылка на цепочку рассуждений (CoT) в orchestrator.reasonings. NULL, если рассуждений не было.';
 COMMENT ON COLUMN metrics.llm_artifacts.final_params IS 'Фактически использованные параметры генерации.';
 
 CREATE INDEX IF NOT EXISTS idx_llm_artifacts_metric ON metrics.llm_artifacts (llm_metric_id);
+CREATE INDEX IF NOT EXISTS idx_llm_artifacts_reasoning ON metrics.llm_artifacts (reasoning_id);
 CREATE INDEX IF NOT EXISTS idx_llm_artifacts_created ON metrics.llm_artifacts (created_at DESC);

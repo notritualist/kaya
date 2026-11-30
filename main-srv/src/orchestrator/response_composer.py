@@ -4,14 +4,14 @@ main-srv/src/orchestrator/response_composer.py
 Composes the final response to the user for a user_answer_generation task.
 
 Flow:
-1. Load the user message and its dialogue/session from dialogues.row_messages.
-2. Ensure an active dialogue for the message session.
+1. Load the user message and its dialogue from dialogues.row_messages.
+2. Use the message dialogue_id; do not switch to another or a completed dialogue.
 3. Load the agent_core_identity prompt and its generation params.
-4. Render placeholders (my_state, knowledge_*, dialogue_topic) with defaults.
-5. Build dialogue history by dialogue_id (last HISTORY_MESSAGE_LIMIT messages).
-6. Estimate tokens and truncate history to fit the model context.
+4. Render knowledge placeholders with neutral defaults.
+5. Build dialogue history by token budget through orchestrator.context_builder.
+6. Trim older turns when the history does not fit the model context.
 7. Call ModelService.generate() through the routed provider.
-8. Save reasoning, LLM metrics and full LLM artifacts.
+8. Save reasoning, LLM metrics and full LLM artifacts with a reasoning reference.
 9. Save the agent response to dialogues.row_messages.
 10. Complete the orchestrator step and task.
 
@@ -20,9 +20,10 @@ Notes:
   dialogues.row_messages).
 - The step stores llm_metric_id in its own column, so output_data does not
   duplicate it.
+- The current message is always sent with the user role for this task type.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __description__ = "Module for generating the final response to the user"
 
 
@@ -35,7 +36,13 @@ from typing import Optional, Dict, Any
 # Локальные импорты проекта
 from db_manager.db_manager import load_postgres_config
 from model_service.model_service import ModelService
-from services.tokens_counter import count_tokens_qwen
+from orchestrator.context_builder import (
+    build_history_context,
+    count_message_tokens,
+    load_dialogue_history,
+    load_history_token_limit,
+    truncate_text_to_tokens,
+)
 from services.service_metrics import (
     mark_task_running,
     create_orchestrator_step,
@@ -56,89 +63,61 @@ logger = logging.getLogger(__name__)
 
 
 # =============================================================================
-# === КОНСТАНТЫ (единый источник для max_tokens) ==============================
+# === МОДЕЛЬ ФОРМИРОВАНИЯ КОНТЕКСТА ПО ТОКЕНАМ =================================
 # =============================================================================
-# Математика лимитов:
-# - n_ctx сервера = 262144 токенов (из model_config.yaml)
-# - DEFAULT_MAX_TOKENS = 65536 (лимит на генерацию: ответ + рассуждение вместе)
-# - Доступно под контекст = n_ctx - max_tokens
-# - ROUGH_CONTEXT_LIMIT_TOKENS = 90% от доступного (запас 10% на ошибку округления и overhead)
-# - HISTORY_MESSAGE_LIMIT - Лимит сообщений истории для контекста
+# - n_ctx сервера = 262144 токена (из configs/model_routing.yaml)
+# - DEFAULT_MAX_TOKENS = 65536 (резерв на генерацию: ответ + рассуждение)
+# - available_for_context = (n_ctx - max_tokens) * CONTEXT_SAFETY_MARGIN_PERCENT
+#   Запас 10% покрывает округления и служебную разметку chat-template.
+# - history_token_limit загружается из settings.dialogues
+#   (param_name = 'history_token_limit'). Если параметра нет, используется
+#   весь доступный остаток контекста.
+# - Итоговый бюджет истории = min(history_token_limit,
+#   available_for_context - system_tokens - current_message_tokens).
+# - История режется целыми turn: сначала убирается хвост, затем второй
+#   sticky-turn и только в крайнем случае первый.
 # =============================================================================
 DEFAULT_MAX_TOKENS: int = 65536
 CONTEXT_SAFETY_MARGIN_PERCENT: float = 0.9  # 10% запас
-HISTORY_MESSAGE_LIMIT: int = 10
 
 
-def _render_system_prompt(prompt_text: str, my_state_text: str = "Нейтральное спокойное состояние.") -> str:
+def _render_system_prompt(prompt_text: str) -> str:
     """
     Подставляет данные в системный промпт.
 
     Плейсхолдеры:
-        {{my_state}}           →  Текстовое описание текущего состояния
         {{knowledge_self}}      →  Базовые сведения об агенте (память о себе)
         {{knowledge_user}}      →  Накопленные сведения о пользователе
         {{knowledge_topic}}     →  Накопленные знания по теме вопроса
-        {{dialogue_topic}}      →  Тема текущего диалога
 
     Если данных пока нет, подставляются нейтральные заглушки. Они не должны
     заставлять модель отказываться от ответа на общие вопросы.
     """
     replacements = {
-        "{{my_state}}": my_state_text,
         "{{knowledge_self}}": "Сведений о себе пока нет.",
         "{{knowledge_user}}": "Сведений о пользователе пока нет.",
         "{{knowledge_topic}}": "Специальных знаний по этому вопросу пока нет; опираюсь на историю диалога и общие знания.",
-        "{{dialogue_topic}}": "Тема диалога не определена.",
     }
-    
+
     rendered = prompt_text
     for placeholder, value in replacements.items():
         rendered = rendered.replace(placeholder, value)
     return rendered
 
-def _build_history_context(db_config: dict, dialogue_id: str, current_message_id: str) -> tuple[list[dict], list[str]]: 
-    """
-    Собирает историю сообщений диалога для контекста.
-    Берёт последние N сообщений в хронологическом порядке.
-    Возвращает кортеж: (список сообщений, список их ID).
-    """
-    with psycopg2.connect(**db_config) as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute("""
-                SELECT id, actor_type, row_text
-                FROM dialogues.row_messages
-                WHERE dialogue_id = %s
-                  AND id != %s
-                ORDER BY timestamp DESC
-                LIMIT %s
-            """, (dialogue_id, current_message_id, HISTORY_MESSAGE_LIMIT))
-
-            rows = cur.fetchall()
-            # Разворачиваем в хронологическом порядке (от старых к новым
-            rows.reverse()
-
-            messages = []
-            message_ids = []
-            for row in rows:
-                # В нашей схеме агент имеет тип 'system'
-                role = "assistant" if row["actor_type"] == "system" else "user"
-                messages.append({"role": role, "content": row["row_text"]})
-                message_ids.append(str(row["id"]))  # ← сохраняем UUID как строку
-
-            return messages, message_ids
 
 def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
     """
     Генерирует финальный ответ пользователю по задаче user_answer_generation.
 
     Логика:
-    1. Загружает сообщение пользователя, его диалог и физическую сессию.
-    2. Гарантирует активный диалог для сессии.
+    1. Загружает сообщение пользователя и его диалог.
+    2. Работает только с dialogue_id исходного сообщения, не переключаясь
+       на другой или завершённый диалог.
     3. Читает промпт agent_core_identity и параметры генерации.
     4. Подставляет плейсхолдеры промпта (по умолчанию — нейтральные тексты).
-    5. Собирает историю сообщений текущего диалога по dialogue_id.
-    6. Считает токены и при переполнении удаляет самые старые сообщения.
+    5. Собирает историю текущего диалога по token-бюджету.
+    6. При переполнении обрезает историю целыми turn; текущее сообщение
+       обрезается только в крайнем случае.
     7. Вызывает ModelService.generate() через выбранного провайдера.
     8. Сохраняет рассуждение, метрики LLM и полные артефакты.
     9. Сохраняет ответ агента в dialogues.row_messages.
@@ -158,7 +137,8 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
     with psycopg2.connect(**db_config) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute("""
-                SELECT m.id, m.row_text, m.dialogue_id, m.actor_id, m.timestamp, d.session_id
+                SELECT m.id, m.row_text, m.dialogue_id, m.actor_id, m.timestamp,
+                       d.status AS dialogue_status
                 FROM dialogues.row_messages m
                 JOIN dialogues.dialogues d ON d.id = m.dialogue_id
                 WHERE m.id = %s
@@ -174,22 +154,21 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
             dialogue_id = msg["dialogue_id"]
             user_actor_id = msg["actor_id"]
             user_msg_timestamp = msg["timestamp"]
-            session_id = msg["session_id"]
+            dialogue_status = str(msg["dialogue_status"])
 
             logger.debug(f"Loaded user message {message_id[:8]} from dialogue {dialogue_id[:8]}")
 
-    # === 2. Получаем ID активного диалога физической сессии ===
-    from dialog_services.dialogue_manager import ensure_active_dialogue
+    # === 2. Диалог берём из сообщения ===
+    # Новый диалог создаётся в SessionManager.save_message(). Здесь нельзя
+    # вызывать ensure_active_dialogue(): он может вернуть другой диалог сессии
+    # и подтянуть чужую/завершённую историю.
+    if dialogue_status != "active":
+        logger.info(
+            "Message dialogue %s has status '%s'; using its own history without switching",
+            dialogue_id[:8],
+            dialogue_status,
+        )
 
-    dialogue_id = ensure_active_dialogue(
-        db_config=db_config,
-        session_id=session_id,
-        actor_id=user_actor_id,
-        agent_version=agent_version
-    )
-    logger.debug(f"Active dialogue ID: {dialogue_id[:8]}")
-
-      
     # === 3. Загрузка промпта и параметров генерации ===
     with psycopg2.connect(**db_config) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -218,17 +197,7 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
     system_prompt = _render_system_prompt(raw_system_prompt)
     logger.debug("System prompt rendered")
 
-    # === 5. Формирование контекста (только история) ===
-    history_messages, history_message_ids = _build_history_context(db_config, dialogue_id, message_id)
-
-    # Формируем messages для LLM API
-    messages = [
-        {"role": "system", "content": system_prompt},
-        *history_messages,
-        {"role": "user", "content": user_content}
-    ]
-
-    # === 6. Расчёт лимитов токенов ===
+    # === 5. Расчёт лимитов токенов ===
     model = ModelService()
 
     model_name = model_params.get("model_name")
@@ -240,54 +209,97 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
 
     # Получаем n_ctx через роутер
     model_info = model.get_model_info(model_name)
-    n_ctx = model_info.get("n_ctx", 32768)
+    n_ctx = int(model_info.get("n_ctx", 32768))
 
     # Получаем max_tokens из промпта или используем дефолт
-    max_tokens = model_params.get("max_tokens") or DEFAULT_MAX_TOKENS
+    max_tokens = int(model_params.get("max_tokens") or DEFAULT_MAX_TOKENS)
 
     # Максимально допустимое количество токенов под контекст (с запасом)
-    available_for_context = int((n_ctx - max_tokens) * CONTEXT_SAFETY_MARGIN_PERCENT)
+    available_for_context = max(
+        0,
+        int((n_ctx - max_tokens) * CONTEXT_SAFETY_MARGIN_PERCENT),
+    )
 
-    # Считаем токены
-    system_tokens = count_tokens_qwen(system_prompt)
-    history_tokens = sum(count_tokens_qwen(m["content"]) for m in history_messages)
-    user_tokens = count_tokens_qwen(user_content)
-    total_input_tokens = system_tokens + history_tokens + user_tokens
+    system_tokens = count_message_tokens(system_prompt)
+    current_message_tokens = count_message_tokens(user_content)
 
-    # Проверка переполнения
+    # === 6. Сборка истории по token-бюджету ===
+    history_rows = load_dialogue_history(
+        db_config=db_config,
+        dialogue_id=dialogue_id,
+        current_message_id=message_id,
+        current_timestamp=user_msg_timestamp,
+    )
+    history_token_limit = load_history_token_limit(db_config)
+    context_result = build_history_context(
+        history_rows=history_rows,
+        history_token_limit=history_token_limit,
+        available_for_context=available_for_context,
+        system_tokens=system_tokens,
+        current_message_tokens=current_message_tokens,
+    )
+
+    history_messages = context_result.messages
+    history_message_ids = context_result.message_ids
+
+    # Текущее сообщение для этой задачи всегда идёт ролью user.
+    # TODO: Для будущих задач, где сообщение может быть инициировано агентом,
+    # потребуется отдельно определять роль текущего сообщения.
+    messages = [
+        {"role": "system", "content": system_prompt},
+        *history_messages,
+        {"role": "user", "content": user_content},
+    ]
+
+    total_input_tokens = (
+        system_tokens + context_result.history_tokens + current_message_tokens
+    )
+    current_message_trimmed = False
+
+    # Крайняя мера: если system + текущее сообщение не влезают, обрезаем
+    # текущее сообщение по токенам с конца. Это единственный warning при обрезке.
     if total_input_tokens > available_for_context:
-        logger.warning(
-            "Input exceeds context limit: %d tokens (available: %d, n_ctx=%d, max_tokens=%d)",
-            total_input_tokens, available_for_context, n_ctx, max_tokens
+        allowed_current_tokens = max(
+            0,
+            available_for_context - system_tokens - context_result.history_tokens,
         )
-        # Обрезаем историю до тех пор, пока не уложимся в лимит
-        while history_messages and total_input_tokens > available_for_context:
-            removed = history_messages.pop(0)  # Удаляем самое старое сообщение
-            removed_tokens = count_tokens_qwen(removed["content"])
-            total_input_tokens -= removed_tokens
-        
-        # Пересобираем messages
+        trimmed_user_content = truncate_text_to_tokens(user_content, allowed_current_tokens)
+        removed_tokens = max(
+            0,
+            current_message_tokens - count_message_tokens(trimmed_user_content),
+        )
+        logger.warning(
+            "Current message trimmed: removed %d tokens from the end, available=%d",
+            removed_tokens,
+            available_for_context,
+        )
+        user_content = trimmed_user_content
+        current_message_tokens = count_message_tokens(user_content)
+        total_input_tokens = (
+            system_tokens + context_result.history_tokens + current_message_tokens
+        )
+        current_message_trimmed = True
         messages = [
             {"role": "system", "content": system_prompt},
             *history_messages,
-            {"role": "user", "content": user_content}
+            {"role": "user", "content": user_content},
         ]
-        logger.info("Context truncated: %d messages left, %d tokens", len(history_messages), total_input_tokens)
-
-    # Обновляем total_input_tokens для шага
-    total_input_tokens = (
-        count_tokens_qwen(system_prompt) +
-        sum(count_tokens_qwen(m["content"]) for m in history_messages) +
-        count_tokens_qwen(user_content)
-    )
 
     # === 7. Создание шага оркестратора ===
     step_input = {
         "message_id": message_id,
         "prompt_id": prompt_id,
         "token_count": total_input_tokens,
+        "history_token_limit": history_token_limit,
+        "history_budget": context_result.history_budget,
+        "history_tokens": context_result.history_tokens,
         "history_messages_count": len(history_messages),
         "history_message_ids": history_message_ids,
+        "sticky_head_message_ids": context_result.sticky_head_message_ids,
+        "context_trimmed": context_result.context_trimmed,
+        "trimmed_messages_count": context_result.trimmed_messages_count,
+        "trimmed_tokens": context_result.trimmed_tokens,
+        "current_message_trimmed": current_message_trimmed,
     }
     step_id = create_orchestrator_step(
         task_id=task_id,
@@ -299,15 +311,6 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
     # === 8. Вызов модели ===
     logger.debug(f"Calling ModelService.generate with {len(messages)} messages")
 
-    # Извлекаем model_name из параметров промпта
-    model_name = model_params.get("model_name")
-    if not model_name:
-        error_msg = "Missing 'model_name' in prompt params"
-        logger.error(error_msg)
-        complete_step_error(step_id, error_module="response_composer", error_message=error_msg)
-        complete_task_error(task_id, error_module="response_composer", error_message=error_msg)
-        return
-
     # Фильтруем остальные параметры (без model_name)
     safe_params = {
         k: v for k, v in model_params.items()
@@ -316,8 +319,6 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
             "presence_penalty", "repetition_penalty", "stop", "chat_template_kwargs"
         ]
     }
-
-    model = ModelService()
 
     try:
         result = model.generate(
@@ -339,13 +340,6 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
         return
 
     # === 9. Обработка ответа модели ===
-    if not result.get("success"):
-        error = result.get("error", "Unknown model generation error")
-        logger.error(f"Model generation failed: {error}")
-        complete_step_error(step_id, error_module="ModelService", error_message=error)
-        complete_task_error(task_id, error_module="response_composer", error_message=error)
-        return
-    
     # === 10. Извлечение ответа и рассуждения ===
     # llama-server с Qwen3.5 возвращает reasoning_content как отдельное поле
     clean_response: str = result.get("response", "") or result.get("content", "")
@@ -399,7 +393,8 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
         orchestrator_step_id=step_id,
         messages=messages,
         raw_response=clean_response,
-        final_params=safe_params
+        final_params=safe_params,
+        reasoning_id=reasoning_id,
     )
 
     # === 14. Расчёт задержки ответа (answer_latency) ===

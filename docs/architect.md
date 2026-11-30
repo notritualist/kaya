@@ -51,7 +51,7 @@ agent/
 │        │   └── migrations/
 │        │       ├── __init__.py
 │        │       ├── pg_migration_manager.py     # Database migration apply manager
-│        │       └── V001_initial.sql            # Initial schema: tables, settings, LLM artifacts, starting prompt
+│        │       └── V001_initial.sql            # Initial schema: tables, context settings, LLM artifacts with CoT reference, starting prompt
 │        │
 │        ├── dialog_services/     # Dialogue lifecycle services
 │        │   └── dialogue_manager.py   # Active dialogue, rotation, timeouts, dangling cleanup
@@ -69,6 +69,7 @@ agent/
 │        ├── orchestrator/        # Task orchestration
 │        │   ├── orchestrator_entry.py  # Task creation entry point
 │        │   ├── orchestrator.py        # Background task loop
+│        │   ├── context_builder.py     # Token-budgeted dialogue context builder
 │        │   └── response_composer.py   # Final response generation
 │        │
 │        ├── services/            # Shared services

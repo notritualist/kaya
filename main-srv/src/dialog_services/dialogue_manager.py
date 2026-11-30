@@ -9,15 +9,17 @@ Responsibilities:
 - Close dialogues by the inactivity timeout from settings.dialogues.
 - Close dangling dialogues on system startup.
 - Update dialogue last_activity_at when a message is stored.
+- Autofill dialogue_topic from the first user message without an LLM call.
 
 All functions work directly with PostgreSQL via psycopg2 and keep no state
 in memory, which makes them safe for concurrent users.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __description__ = "Module for dialog management with DB-configurable timeout"
 
 import logging
+import re
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timezone
@@ -25,6 +27,24 @@ from datetime import datetime, timezone
 
 # Логгер для модуля
 logger = logging.getLogger(__name__)
+
+
+# Максимальная длина автоматически сформированной темы диалога.
+# Тема заполняется из первой реплики пользователя без вызова LLM.
+DIALOGUE_TOPIC_MAX_CHARS: int = 120
+
+# Приветствия и вводные формулы, которые не несут смысла для темы диалога.
+_GREETING_RE = re.compile(
+    r"^(привет|здравствуй(те)?|добрый (день|вечер)|доброе утро|хай|hello|hi)"
+    r"[!,.\s-]*",
+    re.IGNORECASE,
+)
+_LEADING_FILLER_RE = re.compile(
+    r"^(слушай|смотри|подскажи|расскажи|скажи|помоги|можешь|пожалуйста|"
+    r"я хочу|мне нужно|нужно)"
+    r"[!,.\s-]*",
+    re.IGNORECASE,
+)
 
 
 def _get_dialogue_timeout_minutes(cur) -> float:
@@ -35,7 +55,7 @@ def _get_dialogue_timeout_minutes(cur) -> float:
         cur: psycopg2 cursor
     
     Returns:
-        float: таймаут в минутах (по умолчанию 15.0)
+        float: таймаут в минутах (по умолчанию 30.0)
     """
     cur.execute("""
         SELECT value_float FROM settings.dialogues
@@ -43,9 +63,104 @@ def _get_dialogue_timeout_minutes(cur) -> float:
     """)
     row = cur.fetchone()
     if not row or row['value_float'] is None:
-        logger.warning("Missing 'inactivity_timeout_minutes' in settings, using default 15.0")
-        return 15.0
+        logger.warning("Missing 'inactivity_timeout_minutes' in settings, using default 30.0")
+        return 30.0
     return float(row['value_float'])
+
+
+def build_dialogue_topic(text: str, max_chars: int = DIALOGUE_TOPIC_MAX_CHARS) -> str:
+    """
+    Формирует короткую тему диалога из первой реплики пользователя.
+
+    Модель не используется: берётся первое содержательное предложение,
+    из которого убраны приветствия и вводные слова. Если текст длиннее
+    max_chars, он обрезается по границе слова.
+
+    Args:
+        text: первая реплика пользователя
+        max_chars: максимальная длина темы
+
+    Returns:
+        Тема диалога или пустая строка, если текста нет.
+    """
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    if not normalized:
+        return ""
+
+    # Разбиваем текст на предложения, чтобы пропустить сухое приветствие.
+    sentences = re.split(r"(?<=[.!?…])\s+", normalized)
+
+    topic = ""
+    for sentence in sentences:
+        candidate = sentence.strip()
+        candidate = _GREETING_RE.sub("", candidate).strip()
+        # Убираем несколько вводных слов подряд: «Расскажи, пожалуйста, ...».
+        for _ in range(3):
+            cleaned = _LEADING_FILLER_RE.sub("", candidate).strip()
+            if cleaned == candidate:
+                break
+            candidate = cleaned
+        if len(candidate) >= 3:
+            topic = candidate
+            break
+
+    if not topic:
+        topic = normalized
+
+    # Делаем первую букву заглавной, чтобы тема выглядела как заголовок.
+    topic = topic[:1].upper() + topic[1:]
+
+    if len(topic) <= max_chars:
+        return topic
+
+    # Обрезаем по последнему пробелу, чтобы не рвать слово.
+    cut_at = topic.rfind(" ", 0, max_chars)
+    if cut_at <= 0:
+        cut_at = max_chars
+    return topic[:cut_at].rstrip(" ,.;:-") + "…"
+
+
+def update_dialogue_topic_if_empty(db_config: dict, dialogue_id: str, text: str) -> bool:
+    """
+    Заполняет тему диалога, если она ещё не задана.
+
+    Существующая тема не перезаписывается: позже её сможет уточнить
+    модуль памяти или векторизации.
+
+    Args:
+        db_config: параметры подключения к PostgreSQL
+        dialogue_id: UUID диалога
+        text: первая реплика пользователя
+
+    Returns:
+        bool: True, если тема была установлена.
+    """
+    topic = build_dialogue_topic(text)
+    if not topic:
+        return False
+
+    conn = psycopg2.connect(**db_config)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE dialogues.dialogues
+                SET dialogue_topic = %s
+                WHERE id = %s
+                  AND (dialogue_topic IS NULL OR btrim(dialogue_topic) = '')
+                """,
+                (topic, dialogue_id),
+            )
+            updated = cur.rowcount > 0
+        conn.commit()
+        if updated:
+            logger.info("Dialogue topic set for %s: %s", dialogue_id[:8], topic)
+        return updated
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def check_dialogue_timeouts(db_config: dict) -> int:

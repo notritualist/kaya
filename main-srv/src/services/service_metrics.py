@@ -7,8 +7,8 @@ Responsibilities:
 - Mark tasks and steps as running, completed or failed.
 - Create orchestrator steps of a given step type.
 - Save LLM request metrics to metrics.llm_internal.
-- Save full LLM artifacts (messages, raw response, final params, agent version)
-  to metrics.llm_artifacts for analytics and debugging.
+- Save full LLM artifacts (messages, raw response, reasoning reference, final params,
+  agent version) to metrics.llm_artifacts for analytics and debugging.
 - Save reasoning to orchestrator.reasonings.
 - Link LLM metrics to orchestrator steps.
 
@@ -24,7 +24,7 @@ Main functions:
 - save_reasoning / set_step_llm_metric_id / set_step_reasoning_id
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __description__ = "Utility module for updating statuses and saving metrics"
 
 import logging
@@ -443,7 +443,8 @@ def save_llm_artifacts(
     orchestrator_step_id: Optional[str],
     messages: List[Dict[str, str]],
     raw_response: str,
-    final_params: Dict[str, Any]
+    final_params: Dict[str, Any],
+    reasoning_id: Optional[str] = None
 ) -> str:
     """
     Сохраняет полные текстовые артефакты LLM-запроса для аналитики.
@@ -454,6 +455,8 @@ def save_llm_artifacts(
         messages: Полный массив messages [{role, content}, ...]
         raw_response: Сырой текстовый ответ модели
         final_params: Фактически использованные параметры генерации
+        reasoning_id: UUID рассуждения из orchestrator.reasonings или None,
+                      если модель не вернула CoT
         
     Returns:
         str: UUID созданной записи
@@ -464,12 +467,14 @@ def save_llm_artifacts(
             cur.execute("""
                 INSERT INTO metrics.llm_artifacts (
                     llm_metric_id, orchestrator_step_id,
-                    messages_json, raw_response, final_params, agent_version
-                ) VALUES (%s, %s, %s, %s, %s, %s)
+                    messages_json, raw_response, reasoning_id,
+                    final_params, agent_version
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
             """, (
                 llm_metric_id, orchestrator_step_id,
-                Json(messages), raw_response, Json(final_params), agent_version
+                Json(messages), raw_response, reasoning_id,
+                Json(final_params), agent_version
             ))
             artifact_id = str(cur.fetchone()[0])
             conn.commit()

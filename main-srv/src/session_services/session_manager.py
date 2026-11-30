@@ -9,6 +9,7 @@ Responsibilities:
 - Stores sleep_duration in seconds between the previous and current session.
 - Delegates the dialogue lifecycle to dialog_services.dialogue_manager.
 - Saves user messages to dialogues.row_messages with a mandatory dialogue_id.
+- Autofills dialogue_topic from the first user message without calling an LLM.
 - Calculates parent_message_id and user_think_latency inside the dialogue.
 - Polls the database for the agent response (wait_for_agent_response).
 - Closes dialogues and sessions on exit.
@@ -19,7 +20,7 @@ users.actors, users.actors_external_ids, users.sessions,
 dialogues.dialogues, dialogues.row_messages
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __description__ = "Session and dialogue manager for agent interfaces"
 
 import logging
@@ -27,7 +28,11 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 from typing import Optional
 from datetime import datetime, timezone
-from dialog_services.dialogue_manager import ensure_active_dialogue, close_active_dialogue
+from dialog_services.dialogue_manager import (
+    ensure_active_dialogue,
+    close_active_dialogue,
+    update_dialogue_topic_if_empty,
+)
 
 # Логгер для модуля — подхватит настройки из main.py
 logger = logging.getLogger(__name__)
@@ -360,6 +365,7 @@ class SessionManager:
         - parent_message_id и user_think_latency (по предыдущему сообщению диалога)
         - row_text (сырой текст)
         - agent_version, timestamp
+        - dialogue_topic (автозаполнение при первом сообщении, без LLM)
                
         Args:
             content: текст сообщения
@@ -454,6 +460,18 @@ class SessionManager:
             
             msg_id = str(row['id'])
             logger.debug(f"Message saved: {msg_id[:8]}")
+
+            # === ШАГ 4: Автозаполнение темы диалога ===
+            # Тема нужна для будущего поиска и памяти, но в системный промпт
+            # сейчас не передаётся. Ошибка темы не должна ломать сохранение сообщения.
+            try:
+                update_dialogue_topic_if_empty(
+                    self.db_config,
+                    self.current_dialogue_id,
+                    content,
+                )
+            except Exception as topic_error:
+                logger.warning("Failed to autofill dialogue topic: %s", topic_error)
 
             return msg_id
             
