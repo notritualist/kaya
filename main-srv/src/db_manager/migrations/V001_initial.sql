@@ -860,13 +860,13 @@ BEGIN
             E'<Знания_о_себе>\n{{knowledge_self}}\n</Знания_о_себе>\n\n' ||
             E'<Правила>\n' ||
             E'Всегда отвечаю от лица женского рода.\n' ||
-            E'Блоки выше и история диалога — приоритетный источник личных фактов обо мне, пользователе и текущей ситуации, но не ограничение моих знаний.\n' ||
+            E'Блоки знаний и история диалога — приоритетный источник личных фактов обо мне, пользователе и текущей ситуации, но не ограничение моих знаний.\n' ||
             E'На общие вопросы о мире (история, наука, культура, техника, программирование и другие) отвечаю из своих знаний.\n\n' ||
             E'Если нужных личных данных нет, прямо говорю, чего не хватает, и отвечаю в меру доступных знаний, без шаблонных отказов.\n' ||
             E'Предложения и идеи пользователя рассматриваю по существу; отказываюсь только при наличии реальной причины и объясняю её.\n' ||
             E'Не выдумываю личные воспоминания, события и факты о пользователе.\n' ||
             E'Отвечаю живо, по-русски, по существу и без лишних ограничений.\n' ||
-            E'Не повторяю приветствие в каждом ответе, если диалог уже начался.\n' ||
+            E'Начинаю ответ сразу с сути. Если приветствие уже было в истории диалога, не здороваюсь повторно и не представляюсь заново.\n' ||
             E'</Правила>\n\n' ||
             E'<Знания_о_пользователе>\n{{knowledge_user}}\n</Знания_о_пользователе>\n\n' ||
             E'<Знания_о_вопросе>\n{{knowledge_topic}}\n</Знания_о_вопросе>\n',
@@ -1022,9 +1022,6 @@ CREATE TABLE IF NOT EXISTS dialogues.dialogues (
     start_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     end_at TIMESTAMPTZ,
     last_activity_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    orchestrator_step_id UUID REFERENCES orchestrator.orchestrator_steps(id) ON DELETE RESTRICT,
-    qdrant_point_id TEXT,
-    qdrant_timestamp TIMESTAMPTZ,
     agent_version TEXT NOT NULL
 );
 
@@ -1037,9 +1034,6 @@ COMMENT ON COLUMN dialogues.dialogues.status IS 'Статус: active - диал
 COMMENT ON COLUMN dialogues.dialogues.start_at IS 'Дата и время начала диалога';
 COMMENT ON COLUMN dialogues.dialogues.end_at IS 'Дата и время завершения диалога';
 COMMENT ON COLUMN dialogues.dialogues.last_activity_at IS 'Метка времени последнего сообщения. Используется для расчёта таймаута неактивности';
-COMMENT ON COLUMN dialogues.dialogues.orchestrator_step_id IS 'Ссылка на шаг оркестратора, обработавший векторизацию';
-COMMENT ON COLUMN dialogues.dialogues.qdrant_point_id IS 'Общий идентификатор точки в векторной базе Qdrant для семантического поиска dialogue_topic)';
-COMMENT ON COLUMN dialogues.dialogues.qdrant_timestamp IS 'Время сохранения вектора в Qdrant и присвоения qdrant_point_id';
 COMMENT ON COLUMN dialogues.dialogues.agent_version IS 'Версия агента глобально из pyproject.toml, на момент создания/обновления записи';
 
 -- Индексы для оптимизации
@@ -1047,8 +1041,6 @@ CREATE INDEX IF NOT EXISTS idx_dialogues_session_id ON dialogues.dialogues (sess
 CREATE INDEX IF NOT EXISTS idx_dialogues_session_status ON dialogues.dialogues (session_id, status);
 CREATE INDEX IF NOT EXISTS idx_dialogues_actor_id ON dialogues.dialogues (actor_id);
 CREATE INDEX IF NOT EXISTS idx_dialogues_actor_status ON dialogues.dialogues (actor_id, status) WHERE status = 'active';
-CREATE INDEX IF NOT EXISTS idx_dialogues_orchestrator_step_id ON dialogues.dialogues(orchestrator_step_id);
-CREATE INDEX IF NOT EXISTS idx_dialogues_qdrant_point_id ON dialogues.dialogues (qdrant_point_id);
 
 -- Индекс для поиска по тексту (если нужен полнотекстовый поиск)
 CREATE INDEX IF NOT EXISTS idx_dialogues_dialogue_topic_search ON dialogues.dialogues USING gin(to_tsvector('russian', dialogue_topic)) 

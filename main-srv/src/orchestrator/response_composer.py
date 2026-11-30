@@ -23,7 +23,7 @@ Notes:
 - The current message is always sent with the user role for this task type.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __description__ = "Module for generating the final response to the user"
 
 
@@ -290,17 +290,21 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
         "message_id": message_id,
         "prompt_id": prompt_id,
         "token_count": total_input_tokens,
-        "history_token_limit": history_token_limit,
-        "history_budget": context_result.history_budget,
-        "history_tokens": context_result.history_tokens,
         "history_messages_count": len(history_messages),
+        "history_tokens": context_result.history_tokens,
+        "history_budget": context_result.history_budget,
         "history_message_ids": history_message_ids,
-        "sticky_head_message_ids": context_result.sticky_head_message_ids,
         "context_trimmed": context_result.context_trimmed,
-        "trimmed_messages_count": context_result.trimmed_messages_count,
-        "trimmed_tokens": context_result.trimmed_tokens,
-        "current_message_trimmed": current_message_trimmed,
     }
+
+    # Детали обрезки пишем только когда она реально была.
+    if context_result.context_trimmed or current_message_trimmed:
+        step_input["trimming"] = {
+            "history_messages": context_result.trimmed_messages_count,
+            "history_tokens": context_result.trimmed_tokens,
+            "current_message": current_message_trimmed,
+        }
+
     step_id = create_orchestrator_step(
         task_id=task_id,
         step_number=1,
