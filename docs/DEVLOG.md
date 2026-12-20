@@ -14,6 +14,13 @@
 - Added the DB start script: `main-srv/scripts/start-db.sh`.
 - DB data is a bind mount to `main-srv/db/pg_data` (git-ignored); configs are mounted read-only via `-c config_file`/`-c hba_file`.
 - Added `main-srv/configs/` and `main-srv/scripts/` to the architecture trees.
+- Added the agent storage layer under `main-srv/src/`: `main.py` (entry point), `version.py` (version from `pyproject.toml`), and `db_manager/` (`db_manager.py`, `migrations/pg_migration_manager.py`, `migrations/V001_initial.sql`).
+- Migrated the DB layer from psycopg2 to **psycopg 3** (`psycopg` + `psycopg-c` 3.3.10); multi-statement SQL migrations now run via `psycopg.ClientCursor`.
+- `load_postgres_config()` resolves the DB password (`password_env` key) from the environment or the root `.env` before connecting.
+- Aligned `agent_version` seed values in `V001_initial.sql` with the canonical `pyproject.toml` version (0.1.0).
+- Added psycopg to `pyproject.toml` and `main-srv/requirements.txt`.
+- Normalized all project versions to `0.1.0` (module `__version__`, `V001_initial.sql` seed prompt version, `scripts/gguf_tokenizer.py`).
+- Made `AGENT_DB_PASSWORD` resolution robust: env var -> root `.env` -> fallback to connecting without a password (never crashes on startup).
 
 ## 19/12/2026
 - Added bilingual README (`docs/README.md`, `docs/README_ru.md`).

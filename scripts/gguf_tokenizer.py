@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-__version__ = "1.0.0"
+__version__ = "0.1.0"
 __description__ = "Extract HuggingFace tokenizer.json from a GGUF model and verify it via llama-tokenize round-trip"
 
 # Логгер для модуля (сообщения — на английском по правилам проекта).

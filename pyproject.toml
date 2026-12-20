@@ -20,6 +20,7 @@ dependencies = [
     "numpy>=2.5.5",       # local llama.cpp gguf-py reader
     "PyYAML>=6.0.5",      # imported by gguf-py when reading GGUF metadata
     "tokenizers>=1.0.0",  # HuggingFace fast tokenizer (scripts/gguf_tokenizer.py verification)
+    "psycopg>=3.3.10",    # PostgreSQL driver (psycopg 3) for agent storage and migrations
 ]
 
 [project.optional-dependencies]

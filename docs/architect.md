@@ -16,7 +16,7 @@ kaya/
 │   ├── gguf_tokenizer.py       # Extract tokenizer.json from GGUF and verify via llama-tokenize
 │   └── gguf_tokenizer.FAQ.md   # Short FAQ for the script (English + Russian)
 └── main-srv/               # Main physical server of the agent
-    ├── requirements.txt    # Pinned runtime dependencies (numpy, PyYAML, tokenizers)
+    ├── requirements.txt    # Pinned runtime deps (numpy, PyYAML, tokenizers, psycopg 3)
     ├── configs/            # Local PostgreSQL 18 + pgvector configs
     │   ├── docker-compose.yaml   # kaya_db_postgres service (pgvector, port 5432, bind mount db/pg_data)
     │   ├── postgresql.conf       # PostgreSQL tuning for SSD
@@ -24,4 +24,12 @@ kaya/
     │   └── postgres_config.yaml  # Agent DB connection settings
     ├── scripts/            # main-srv scripts
     │   └── start-db.sh     # Start PostgreSQL and wait until ready
+    ├── src/                # Agent source code (import root)
+    │   ├── main.py         # Entry point: logging setup + Postgres schema check
+    │   ├── version.py      # Agent version loaded from pyproject.toml
+    │   └── db_manager/     # Agent storage (PostgreSQL, psycopg 3)
+    │       ├── db_manager.py            # Load Postgres config + ensure schema ready
+    │       └── migrations/              # Schema migrations
+    │           ├── pg_migration_manager.py  # Applies pending SQL migrations (ClientCursor)
+    │           └── V001_initial.sql         # Initial schema, enums, triggers, seeds
     └── llama.cpp/          # llama.cpp git submodule (v1.2.0), local LLM inference

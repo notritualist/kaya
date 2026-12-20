@@ -14,6 +14,13 @@
 - Добавлен скрипт запуска БД: `main-srv/scripts/start-db.sh`.
 - Данные БД — bind-том `main-srv/db/pg_data` (в `.gitignore`); конфиги монтируются read-only через `-c config_file`/`-c hba_file`.
 - В дерево архитектуры добавлены разделы `main-srv/configs/` и `main-srv/scripts/`.
+- Добавлен слой хранения агента в `main-srv/src/`: `main.py` (точка входа), `version.py` (версия из `pyproject.toml`), `db_manager/` (`db_manager.py`, `migrations/pg_migration_manager.py`, `migrations/V001_initial.sql`).
+- Драйвер БД переведён с psycopg2 на **psycopg 3** (`psycopg` + `psycopg-c` 3.3.10); многооператорные SQL-миграции выполняются через `psycopg.ClientCursor`.
+- `load_postgres_config()` подставляет пароль (ключ `password_env`) из окружения или корневого `.env` до подключения.
+- Сид-значения `agent_version` в `V001_initial.sql` приведены к канонической версии `pyproject.toml` (0.1.0).
+- psycopg добавлен в `pyproject.toml` и `main-srv/requirements.txt`.
+- Все проектные версии приведены к `0.1.0` (`__version__` модулей, версия стартового промпта в `V001_initial.sql`, `scripts/gguf_tokenizer.py`).
+- `AGENT_DB_PASSWORD` резолвится надёжно: переменная окружения → корневой `.env` → подключение без пароля (запуск не падает).
 
 ## 19/12/2026
 - Добавлены README на русском и английском языках.
