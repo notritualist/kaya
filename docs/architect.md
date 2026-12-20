@@ -17,4 +17,11 @@ kaya/
 │   └── gguf_tokenizer.FAQ.md   # Short FAQ for the script (English + Russian)
 └── main-srv/               # Main physical server of the agent
     ├── requirements.txt    # Pinned runtime dependencies (numpy, PyYAML, tokenizers)
+    ├── configs/            # Local PostgreSQL 18 + pgvector configs
+    │   ├── docker-compose.yaml   # kaya_db_postgres service (pgvector, port 5432, bind mount db/pg_data)
+    │   ├── postgresql.conf       # PostgreSQL tuning for SSD
+    │   ├── pg_hba.conf           # Access rules (trust — local development)
+    │   └── postgres_config.yaml  # Agent DB connection settings
+    ├── scripts/            # main-srv scripts
+    │   └── start-db.sh     # Start PostgreSQL and wait until ready
     └── llama.cpp/          # llama.cpp git submodule (v1.2.0), local LLM inference

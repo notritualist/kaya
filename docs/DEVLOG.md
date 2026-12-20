@@ -9,6 +9,11 @@
 - Added `scripts/gguf_tokenizer.py` (extract `tokenizer.json` from a GGUF model with a `llama-tokenize` round-trip check) and `scripts/gguf_tokenizer.FAQ.md`.
 - Added runtime dependencies (numpy, PyYAML, tokenizers) to the shared root `pyproject.toml` and pinned them in `main-srv/requirements.txt` (dev: pytest).
 - Added the `scripts/` section to the architecture trees.
+- Added a local PostgreSQL 18.7 + pgvector 0.8.7 Docker setup (image `pgvector/pgvector:0.8.7-pg18-trixie`).
+- Added DB configs: `main-srv/configs/{docker-compose.yaml, postgresql.conf, pg_hba.conf, postgres_config.yaml}`.
+- Added the DB start script: `main-srv/scripts/start-db.sh`.
+- DB data is a bind mount to `main-srv/db/pg_data` (git-ignored); configs are mounted read-only via `-c config_file`/`-c hba_file`.
+- Added `main-srv/configs/` and `main-srv/scripts/` to the architecture trees.
 
 ## 19/12/2026
 - Added bilingual README (`docs/README.md`, `docs/README_ru.md`).
