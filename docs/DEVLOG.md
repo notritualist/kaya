@@ -5,6 +5,7 @@
 - Added project architecture trees: `docs/architect.md`, `docs/architect_ru.md`.
 - Added development logs: `docs/DEVLOG.md`, `docs/DEVLOG_ru.md`.
 - Fixed extra Markdown code fences in `docs/README.md` and `docs/README_ru.md`.
+- Added `db/` ignore rule to `.gitignore` and `main-srv/models/.gitkeep` marker file.
 
 ## 19/12/2026
 - Added bilingual README (`docs/README.md`, `docs/README_ru.md`).

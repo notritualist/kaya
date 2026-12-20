@@ -5,6 +5,7 @@
 - Создано дерево архитектуры проекта: `docs/architect.md`, `docs/architect_ru.md`.
 - Создан журнал разработки: `docs/DEVLOG.md`, `docs/DEVLOG_ru.md`.
 - Исправлена лишняя markdown-обёртка в `docs/README.md` и `docs/README_ru.md`.
+- В `.gitignore` добавлено правило `db/`, добавлен маркер `main-srv/models/.gitkeep`.
 
 ## 19/12/2026
 - Добавлены README на русском и английском языках.
