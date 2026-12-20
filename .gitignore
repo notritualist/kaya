@@ -31,6 +31,9 @@ workbook/
 .DS_Store
 Thumbs.db
 
+# Databases
+db/
+
 # Temporary files
 *.tmp
 *.temp
