@@ -14,7 +14,7 @@ __description__ = "Postgres DB migration module"
 import re
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, LiteralString, cast
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -116,8 +116,11 @@ class PGMigrationManager:
             # поэтому выполняем его целиком через ClientCursor (простой протокол запроса).
             # Обычный Cursor.execute() в psycopg3 выполняет только одну команду за раз.
             with psycopg.ClientCursor(conn) as cur:
-                # Выполняем SQL миграции
-                cur.execute(sql_content)
+                # Выполняем SQL миграции.
+                # sql_content — доверенный текст локального файла миграции, поэтому
+                # приводим его к LiteralString: psycopg типизирует запросы как
+                # LiteralString (защита от SQL-инъекций), а тут строка читается из файла.
+                cur.execute(cast(LiteralString, sql_content))
 
                 # Записываем в журнал миграций
                 cur.execute("""
