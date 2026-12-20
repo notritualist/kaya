@@ -1,0 +1,48 @@
+# /main-srv/configs/docker-compose.yaml
+#
+# Local PostgreSQL 18 + pgvector for kaya.
+# Start: main-srv/scripts/start-db.sh
+#   (docker compose -p kaya --env-file /opt/kaya/.env \
+#       -f /opt/kaya/main-srv/configs/docker-compose.yaml up -d)
+#
+# Data is stored on the host via the bind mount main-srv/db/pg_data
+# (the db/ directory is ignored by git). Relative volume paths are resolved
+# against this compose file, so ../db/pg_data == /opt/kaya/main-srv/db/pg_data.
+#
+# postgresql.conf and pg_hba.conf are versioned in git and mounted read-only
+# into /etc/kaya/. The postgres process is pointed at them with -c config_file
+# and -c hba_file, because this image keeps its own config inside PGDATA
+# (/var/lib/postgresql/<ver>/docker) where initdb would complain if we mounted
+# files into an empty data directory. ALTER SYSTEM is not used (config is RO);
+# change settings in the git-tracked postgresql.conf instead.
+#
+# The container creates the role "kaya" and the database "kaya_db_postgres".
+# Schemas and tables (and the "vector" extension) are created by migration V001,
+# not by an init script.
+
+services:
+  kaya_db_postgres:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    container_name: kaya_db_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kaya
+      POSTGRES_PASSWORD: "${AGENT_DB_PASSWORD:?set AGENT_DB_PASSWORD in .env}"
+      POSTGRES_DB: kaya_db_postgres
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/kaya/postgresql.conf
+      - -c
+      - hba_file=/etc/kaya/pg_hba.conf
+    volumes:
+      - ../db/pg_data:/var/lib/postgresql
+      - ./postgresql.conf:/etc/kaya/postgresql.conf:ro
+      - ./pg_hba.conf:/etc/kaya/pg_hba.conf:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kaya -d kaya_db_postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

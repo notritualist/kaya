@@ -1,0 +1,11 @@
+# /main-srv/configs/postgres_config.yaml
+# Local development connection settings for kaya.
+# The "database" block is kept in the flat format expected by the future
+# agent-storage database config loader.
+# The password is read from AGENT_DB_PASSWORD (.env or environment).
+database:
+  host: "127.0.0.1"
+  port: 5432
+  dbname: "kaya_db_postgres"
+  user: "kaya"
+  password_env: "AGENT_DB_PASSWORD"
