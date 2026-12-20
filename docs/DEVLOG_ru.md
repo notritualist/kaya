@@ -6,6 +6,9 @@
 - Создан журнал разработки: `docs/DEVLOG.md`, `docs/DEVLOG_ru.md`.
 - Исправлена лишняя markdown-обёртка в `docs/README.md` и `docs/README_ru.md`.
 - В `.gitignore` добавлено правило `db/`, добавлен маркер `main-srv/models/.gitkeep`.
+- Добавлен скрипт `scripts/gguf_tokenizer.py` (извлечение `tokenizer.json` из GGUF с проверкой через `llama-tokenize`) и справка `scripts/gguf_tokenizer.FAQ.md`.
+- Runtime-зависимости (numpy, PyYAML, tokenizers) добавлены в общий корневой `pyproject.toml` и зафиксированы в `main-srv/requirements.txt` (dev — pytest).
+- В дерево архитектуры добавлен раздел `scripts/`.
 
 ## 19/12/2026
 - Добавлены README на русском и английском языках.

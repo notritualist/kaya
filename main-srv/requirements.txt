@@ -1,0 +1,12 @@
+# main-srv/requirements.txt
+# Pinned runtime dependencies for the Kaya main server
+# (declared in the shared root pyproject.toml, installed into main-srv/.venv).
+#
+#   numpy       -> required by the local llama.cpp gguf-py reader
+#   PyYAML      -> imported by gguf-py when reading GGUF metadata
+#   tokenizers  -> HuggingFace fast-tokenizer runtime (verification of tokenizer.json)
+#
+# Install:  main-srv/.venv/bin/pip install -r main-srv/requirements.txt
+numpy==2.5.5
+PyYAML==6.0.5
+tokenizers==1.0.0

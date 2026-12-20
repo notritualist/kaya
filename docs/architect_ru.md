@@ -12,5 +12,9 @@ kaya/
 │   ├── architect_ru.md     # Дерево структуры проекта (русский)
 │   ├── DEVLOG.md           # Краткий журнал изменений для GitHub (английский)
 │   └── DEVLOG_ru.md        # Краткий журнал изменений (русский)
+├── scripts/                # Вспомогательные скрипты проекта
+│   ├── gguf_tokenizer.py       # Извлечение tokenizer.json из GGUF и проверка через llama-tokenize
+│   └── gguf_tokenizer.FAQ.md   # Краткая справка по скрипту (английский + русский)
 └── main-srv/               # Главный физический сервер агента
+    ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers)
     └── llama.cpp/          # Git-сабмодуль llama.cpp (v1.2.0), локальный инференс LLM

@@ -6,6 +6,9 @@
 - Added development logs: `docs/DEVLOG.md`, `docs/DEVLOG_ru.md`.
 - Fixed extra Markdown code fences in `docs/README.md` and `docs/README_ru.md`.
 - Added `db/` ignore rule to `.gitignore` and `main-srv/models/.gitkeep` marker file.
+- Added `scripts/gguf_tokenizer.py` (extract `tokenizer.json` from a GGUF model with a `llama-tokenize` round-trip check) and `scripts/gguf_tokenizer.FAQ.md`.
+- Added runtime dependencies (numpy, PyYAML, tokenizers) to the shared root `pyproject.toml` and pinned them in `main-srv/requirements.txt` (dev: pytest).
+- Added the `scripts/` section to the architecture trees.
 
 ## 19/12/2026
 - Added bilingual README (`docs/README.md`, `docs/README_ru.md`).

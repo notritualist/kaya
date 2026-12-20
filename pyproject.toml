@@ -1,7 +1,7 @@
 # pyproject.toml
-# Kaya project configuration (Phase 0).
+# Kaya project configuration (shared project-wide, root).
 #
-# No runtime dependencies are required yet.
+# Runtime dependencies are declared in [project].dependencies below.
 # Python package discovery stays empty until source code is added.
 
 [build-system]
@@ -16,7 +16,11 @@ readme = "docs/README.md"
 requires-python = ">=3.13"
 license = { text = "AGPL-3.0" }
 authors = [{ name = "notritualist" }]
-dependencies = []
+dependencies = [
+    "numpy>=2.5.5",       # local llama.cpp gguf-py reader
+    "PyYAML>=6.0.5",      # imported by gguf-py when reading GGUF metadata
+    "tokenizers>=1.0.0",  # HuggingFace fast tokenizer (scripts/gguf_tokenizer.py verification)
+]
 
 [project.optional-dependencies]
 dev = ["pytest"]
