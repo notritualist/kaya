@@ -87,11 +87,11 @@ class ModelService:
         """Загрузка конфигурации из YAML."""
         if config_path is None:
             # Конфиг лежит в main-srv/configs/ (согласно архитектуре)
-            config_path = Path(__file__).parent.parent.parent / "configs" / "model_routing.yaml"
+            config_file = Path(__file__).parent.parent.parent / "configs" / "model_routing.yaml"
         else:
-            config_path = Path(config_path)
+            config_file = Path(config_path)
         
-        with config_path.open("r", encoding="utf-8") as f:
+        with config_file.open("r", encoding="utf-8") as f:
             return yaml.safe_load(f)
     
     def _resolve_provider_name(self, model_name: str) -> Optional[str]:

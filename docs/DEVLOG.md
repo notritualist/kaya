@@ -7,7 +7,7 @@
 - The DashScope API key is resolved from the environment → root `.env` (mirroring `db_manager`), never stored in the config.
 - Fixed the `enabled: ture` typo and the `qwen3.8*`/`qwen4*` routing patterns in `model_routing.yaml`.
 - Normalized `model_service` module versions to `0.1.0`; context defaults are `n_ctx=262144`, `max_tokens=131072`.
-- Added the `httpx` dependency to `pyproject.toml` and `main-srv/requirements.txt` (`httpx==0.28.1`).
+- Added the `httpx` dependency to `pyproject.toml` and `main-srv/requirements.txt` (`httpx==0.29.0`).
 
 ## 20/12/2026
 - Added `pyproject.toml` (Python >=3.13, AGPL-3.0 license, dev dependency: `pytest`).

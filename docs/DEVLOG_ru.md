@@ -7,7 +7,7 @@
 - API-ключ DashScope читается из окружения → корневого `.env` (по образцу `db_manager`), без хранения в конфиге.
 - Исправлены опечатка `enabled: ture` и паттерны роутинга `qwen3.8*`/`qwen4*` в `model_routing.yaml`.
 - Версии модулей `model_service` приведены к `0.1.0`; дефолты контекста — `n_ctx=262144`, `max_tokens=131072`.
-- Добавлена зависимость `httpx` в `pyproject.toml` и `main-srv/requirements.txt` (`httpx==0.28.1`).
+- Добавлена зависимость `httpx` в `pyproject.toml` и `main-srv/requirements.txt` (`httpx==0.29.0`).
 
 ## 20/12/2026
 - Создан `pyproject.toml` (Python >=3.13, лицензия AGPL-3.0, dev-зависимость — `pytest`).
