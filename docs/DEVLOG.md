@@ -1,5 +1,14 @@
 # Kaya Development Log
 
+## 21/12/2026
+- Added the LLM layer under `main-srv/src/model_service/`: `model_service.py` router (singleton) and `providers/` (`base.py`, `local_llama.py`, `external_dashscope.py`).
+- Added the model routing config `main-srv/configs/model_routing.yaml` and the local llama-server launcher `main-srv/scripts/start_llama-server.sh` (host `0.0.0.0`, context 262144).
+- Unified `generate()` signatures: every sampling parameter now has a default (`max_tokens=131072`), so extra/missing prompt parameters no longer crash startup; the payload is built from a whitelist of supported fields.
+- The DashScope API key is resolved from the environment → root `.env` (mirroring `db_manager`), never stored in the config.
+- Fixed the `enabled: ture` typo and the `qwen3.8*`/`qwen4*` routing patterns in `model_routing.yaml`.
+- Normalized `model_service` module versions to `0.1.0`; context defaults are `n_ctx=262144`, `max_tokens=131072`.
+- Added the `httpx` dependency to `pyproject.toml` and `main-srv/requirements.txt` (`httpx==0.28.1`).
+
 ## 20/12/2026
 - Added `pyproject.toml` (Python >=3.13, AGPL-3.0 license, dev dependency: `pytest`).
 - Added project architecture trees: `docs/architect.md`, `docs/architect_ru.md`.

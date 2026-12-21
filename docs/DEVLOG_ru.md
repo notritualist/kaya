@@ -1,5 +1,14 @@
 # Журнал разработки Kaya
 
+## 21/12/2026
+- Добавлен слой работы с LLM в `main-srv/src/model_service/`: роутер `model_service.py` (singleton) и провайдеры `providers/` (`base.py`, `local_llama.py`, `external_dashscope.py`).
+- Добавлен конфиг роутинга моделей `main-srv/configs/model_routing.yaml` и скрипт запуска локального llama-server `main-srv/scripts/start_llama-server.sh` (хост `0.0.0.0`, контекст 262144).
+- Сигнатуры `generate()` приведены к единому виду: все sampling-параметры имеют значения по умолчанию (`max_tokens=131072`), поэтому лишние/недостающие параметры в промпте не роняют запуск; payload собирается через whitelist поддерживаемых полей.
+- API-ключ DashScope читается из окружения → корневого `.env` (по образцу `db_manager`), без хранения в конфиге.
+- Исправлены опечатка `enabled: ture` и паттерны роутинга `qwen3.8*`/`qwen4*` в `model_routing.yaml`.
+- Версии модулей `model_service` приведены к `0.1.0`; дефолты контекста — `n_ctx=262144`, `max_tokens=131072`.
+- Добавлена зависимость `httpx` в `pyproject.toml` и `main-srv/requirements.txt` (`httpx==0.28.1`).
+
 ## 20/12/2026
 - Создан `pyproject.toml` (Python >=3.13, лицензия AGPL-3.0, dev-зависимость — `pytest`).
 - Создано дерево архитектуры проекта: `docs/architect.md`, `docs/architect_ru.md`.

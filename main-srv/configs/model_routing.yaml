@@ -1,0 +1,67 @@
+# main-srv/configs/model_routing.yaml
+
+# === Правила роутинга: модель → провайдер ===
+routing:
+  rules:
+    # Локальные GGUF-модели
+    - pattern: "*.gguf"
+      provider: "local_llama"
+      priority: 100
+    
+    # Qwen через DashScope (если включено)
+    - pattern: "qwen3.8*"
+      provider: "dashscope"
+      priority: 90
+      enabled: true
+
+    - pattern: "qwen4*"
+      provider: "dashscope"
+      priority: 80
+      enabled: true
+    
+    # Fallback: всё остальное → локальный провайдер
+    - pattern: "*"
+      provider: "local_llama"
+      priority: 1
+
+# === Конфигурация провайдеров ===
+providers:
+  local_llama:
+    enabled: true
+    type: "llama_server"
+    base_url: "http://192.168.100.1:8081/v1/chat/completions"
+    timeout: 900
+    retry:
+      max_attempts: 1
+      backoff_seconds: 1.0
+    models:
+      Qwen3.5-9B-Q4_UD-K_XL.gguf:
+        path: "/home/user/models/qwen3.5-9b/Qwen3.5-9B-UD-Q4_K_XL.gguf"
+        n_ctx: 262144
+        supports_reasoning: true  # возвращает reasoning_content отдельно
+
+  dashscope:
+    enabled: true
+    type: "openai_compatible"
+    base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"
+    api_key_env: "DASHSCOPE_API_KEY"  # брать из env, не хранить в конфиге
+    timeout: 320
+    retry:
+      max_attempts: 2
+      backoff_seconds: 1
+    models:
+      qwen3.8-27b:
+        n_ctx: 262144
+        supports_reasoning: true
+      qwen4-35b-a3b:
+        n_ctx: 262144
+        supports_reasoning: true
+
+# === Глобальные настройки ===
+defaults:
+  queue:
+    enabled: false
+    max_size: 10
+  logging:
+    request_body: false  # не логировать тела запросов (безопасность)
+    response_body: false

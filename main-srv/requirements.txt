@@ -7,6 +7,7 @@
 #   tokenizers  -> HuggingFace fast-tokenizer runtime (verification of tokenizer.json)
 #   psycopg     -> PostgreSQL driver (psycopg 3) for agent storage and migrations
 #   psycopg-c   -> C implementation of the psycopg 3 driver (faster, installed as extra)
+#   httpx       -> HTTP client for LLM providers (local llama-server, DashScope)
 #
 # Install:  main-srv/.venv/bin/pip install -r main-srv/requirements.txt
 numpy==2.5.5
@@ -14,3 +15,4 @@ PyYAML==6.0.5
 tokenizers==1.0.0
 psycopg==3.3.10
 psycopg-c==3.3.10
+httpx==0.28.1
