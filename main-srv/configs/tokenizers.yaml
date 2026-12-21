@@ -1,0 +1,34 @@
+# main-srv/configs/tokenizers.yaml
+#
+# Mapping of model names to their tokenizer files for accurate token counting.
+#
+# Token counting is model-aware: each model uses its own tokenizer — extracted
+# from its GGUF file (local models) or the official HuggingFace tokenizer /
+# tiktoken BPE ranks file (API models). Paths are relative to main-srv/.
+#
+# type:
+#   huggingface — HF tokenizer.json, loaded via the `tokenizers` package;
+#   tiktoken    — OpenAI tiktoken BPE ranks file (.model/.tiktoken), loaded
+#                 via the `tiktoken` package.
+#
+# pattern (only for tiktoken): optional regex for the tiktoken Encoding. If
+# omitted, the default Qwen4 pattern is used (matches qwen35 in llama.cpp).
+
+models:
+  # --- Local GGUF models (Qwen3.5) ---
+  Qwen3.5-9B-Q4_K_M.gguf:
+    file: "models/qwen3_5/Qwen3.5-9B-Q4_K_M.tokenizer.json"
+    type: "huggingface"
+
+  Qwen3.5-9B-UD-Q4_K_XL.gguf:
+    file: "models/qwen3_5/Qwen3.5-9B-UD-Q4_K_XL.tokenizer.json"
+    type: "huggingface"
+
+  # --- API models (DashScope) ---
+  qwen3.8-27b:
+    file: "models/qwen3_8/Qwen3.8_27b_tokenizer.json"
+    type: "huggingface"
+
+  qwen4-35b-a3b:
+    file: "models/qwen4/Qwen4_35b-a3b_tiktoken.model"
+    type: "tiktoken"

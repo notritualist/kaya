@@ -22,6 +22,7 @@ dependencies = [
     "tokenizers>=1.0.0",  # HuggingFace fast tokenizer (scripts/gguf_tokenizer.py verification)
     "psycopg>=3.3.10",    # PostgreSQL driver (psycopg 3) for agent storage and migrations
     "httpx>=0.28",        # HTTP client for LLM providers (local llama-server, DashScope)
+    "tiktoken>=0.9.0",    # OpenAI BPE tokenizer for API models (qwen4 tiktoken ranks)
 ]
 
 [project.optional-dependencies]

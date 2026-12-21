@@ -1,6 +1,9 @@
 # Kaya Development Log
 
 ## 21/12/2026
+- Integrated the background task orchestrator from the fork (`main-srv/src/orchestrator/`, `main-srv/src/services/`, `main-srv/src/dialog_services/`), migrated all of them from psycopg2 to psycopg 3 and normalized module versions to `0.1.0`; `main.py` now starts the orchestrator as a daemon thread.
+- Added model-aware token counting (`services/tokens_counter.py` + `configs/tokenizers.yaml`): per-model HF `tokenizer.json` for local GGUF/Qwen3.8 and a tiktoken ranks file for Qwen4 (via the `tiktoken` package, added to dependencies).
+- Context assembly stays token-budgeted (not message-count limited); `DEFAULT_MAX_TOKENS` aligned to `131072` (half of the 262144 context), safety margin `0.9`.
 - Added the LLM layer under `main-srv/src/model_service/`: `model_service.py` router (singleton) and `providers/` (`base.py`, `local_llama.py`, `external_dashscope.py`).
 - Added the model routing config `main-srv/configs/model_routing.yaml` and the local llama-server launcher `main-srv/scripts/start_llama-server.sh` (host `0.0.0.0`, context 262144).
 - Unified `generate()` signatures: every sampling parameter now has a default (`max_tokens=131072`), so extra/missing prompt parameters no longer crash startup; the payload is built from a whitelist of supported fields.

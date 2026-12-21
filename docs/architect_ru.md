@@ -16,28 +16,43 @@ kaya/
 │   ├── gguf_tokenizer.py       # Извлечение tokenizer.json из GGUF и проверка через llama-tokenize
 │   └── gguf_tokenizer.FAQ.md   # Краткая справка по скрипту (английский + русский)
 └── main-srv/               # Главный физический сервер агента
-    ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers, psycopg 3, httpx)
+    ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken)
     ├── configs/            # Конфиги локального PostgreSQL 18 + pgvector
     │   ├── docker-compose.yaml   # Сервис kaya_db_postgres (pgvector, порт 5432, bind-том db/pg_data)
     │   ├── postgresql.conf       # Тюнинг PostgreSQL под SSD
     │   ├── pg_hba.conf           # Правила доступа (trust — локальная разработка)
     │   ├── postgres_config.yaml  # Настройки подключения агента к БД
-    │   └── model_routing.yaml    # Правила роутинга LLM и настройки провайдеров
+    │   ├── model_routing.yaml    # Правила роутинга LLM и настройки провайдеров
+    │   └── tokenizers.yaml       # Маппинг «модель → файл токенизатора» для подсчёта токенов
     ├── scripts/            # Скрипты сервера main-srv
     │   ├── start-db.sh     # Запуск PostgreSQL и ожидание готовности
     │   └── start_llama-server.sh  # Запуск локального llama.cpp сервера для Qwen3.5
+    ├── models/             # Веса и токенизаторы моделей (в git не хранятся, кроме .gitkeep)
+    │   ├── qwen3_5/        # Локальные GGUF Qwen3.5 + извлечённые tokenizer.json
+    │   ├── qwen3_8/        # tokenizer.json для API-модели Qwen3.8 (bf16)
+    │   └── qwen4/          # tiktoken ranks-файл для API-модели Qwen4
     ├── src/                # Исходный код агента (корень импортов)
-    │   ├── main.py         # Точка входа: настройка логов + проверка схемы Postgres
+    │   ├── main.py         # Точка входа: логи + проверка схемы Postgres + запуск оркестратора
     │   ├── version.py      # Версия агента из pyproject.toml
     │   ├── db_manager/     # Хранилище агента (PostgreSQL, psycopg 3)
-    │       ├── db_manager.py            # Загрузка конфига Postgres + проверка схемы
-    │       └── migrations/              # Миграции схемы
-    │           ├── pg_migration_manager.py  # Применение pending SQL-миграций (ClientCursor)
-    │           └── V001_initial.sql         # Начальная схема, enum-ы, триггеры, сиды
-    │   └── model_service/  # Роутинг LLM + реализации провайдеров
-    │       ├── model_service.py          # Роутер ModelService (singleton)
-    │       └── providers/                # Конкретные LLM-провайдеры
-    │           ├── base.py               # Абстрактный интерфейс LLMProvider
-    │           ├── local_llama.py        # Локальный провайдер llama-server (HTTP)
-    │           └── external_dashscope.py # Провайдер DashScope (OpenAI-совместимый, заглушка)
+    │   │   ├── db_manager.py            # Загрузка конфига Postgres + проверка схемы
+    │   │   └── migrations/              # Миграции схемы
+    │   │       ├── pg_migration_manager.py  # Применение pending SQL-миграций (ClientCursor)
+    │   │       └── V001_initial.sql         # Начальная схема, enum-ы, триггеры, сиды
+    │   ├── model_service/  # Роутинг LLM + реализации провайдеров
+    │   │   ├── model_service.py          # Роутер ModelService (singleton)
+    │   │   └── providers/                # Конкретные LLM-провайдеры
+    │   │       ├── base.py               # Абстрактный интерфейс LLMProvider
+    │   │       ├── local_llama.py        # Локальный провайдер llama-server (HTTP)
+    │   │       └── external_dashscope.py # Провайдер DashScope (OpenAI-совместимый, заглушка)
+    │   ├── orchestrator/   # Оркестратор задач (фоновый цикл)
+    │   │   ├── orchestrator.py          # Фоновый цикл: извлечение и диспетчеризация задач
+    │   │   ├── orchestrator_entry.py    # Точка входа создания задач
+    │   │   ├── context_builder.py       # Сборка контекста по token-бюджету
+    │   │   └── response_composer.py     # Генерация финального ответа пользователю
+    │   ├── services/       # Общие сервисы
+    │   │   ├── service_metrics.py       # Статусы задач/шагов, метрики и артефакты LLM
+    │   │   └── tokens_counter.py        # Подсчёт токенов (HF tokenizer.json + tiktoken)
+    │   └── dialog_services/ # Жизненный цикл диалогов
+    │       └── dialogue_manager.py      # Таймауты, ротация, темы диалогов
     └── llama.cpp/          # Git-сабмодуль llama.cpp (v1.2.0), локальный инференс LLM

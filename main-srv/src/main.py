@@ -6,21 +6,19 @@ Main launch module of agent.
 Sequence:
 1. Logging setup
 2. Postgres schema check
+3. Start the background task orchestrator
 """
 
 __version__ = "0.1.0"
 __description__ = "Main launch module of agent"
 
 import sys
+import time
 import logging
 from pathlib import Path
 from version import __version__ as agent_version # Версия агента
 from db_manager.db_manager import load_postgres_config, ensure_postgres_schema_ready
-
-# TODO(agent-core): подключить нижележащие модули на следующих этапах —
-# session_services.session_manager, orchestrator.orchestrator и
-# interfaces.console_interface (а также Qdrant-хранилище). Сейчас этих
-# модулей в проекте ещё нет, поэтому импорты временно убраны.
+from orchestrator.orchestrator import start_orchestrator
 
 
 def setup_logging():
@@ -75,6 +73,7 @@ def main():
     Последовательность:
     1. Логгирование старта агента
     2. Загрузка и проверка схемы БД Postgres
+    3. Запуск фонового оркестратора задач
     """
     # Инициализация логгирования
     success = False
@@ -90,8 +89,20 @@ def main():
             logger.critical(f"Postgres database schema initialization failed")
             return 1
 
+        # 3. Запускаем фоновый оркестратор задач (daemon-поток)
+        start_orchestrator()
+
         # Флаг успеха поднимаем только после того, как выполнены ВСЕ шаги старта
         success = True
+
+        # 4. Держим главный поток живым, пока работает оркестратор.
+        # TODO(agent-core): заменить на цикл console_interface / session_manager,
+        # когда эти модули появятся в проекте.
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            logger.info("Shutdown requested via KeyboardInterrupt")
 
     except Exception as e:
         logger.critical(f"Critical startup error {e}", exc_info=True)

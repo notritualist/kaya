@@ -1,6 +1,9 @@
 # Журнал разработки Kaya
 
 ## 21/12/2026
+- Интегрирован фоновый оркестратор задач из форка (`main-srv/src/orchestrator/`, `main-srv/src/services/`, `main-srv/src/dialog_services/`): все модули переведены с psycopg2 на psycopg 3, версии выровнены до `0.1.0`; `main.py` запускает оркестратор как daemon-поток.
+- Добавлен model-aware подсчёт токенов (`services/tokens_counter.py` + `configs/tokenizers.yaml`): HF `tokenizer.json` для локальных GGUF/Qwen3.8 и tiktoken ranks-файл для Qwen4 (пакет `tiktoken` добавлен в зависимости).
+- Сборка контекста осталась по token-бюджету (не по числу сообщений); `DEFAULT_MAX_TOKENS` выровнен до `131072` (половина контекста 262144), запас `0.9`.
 - Добавлен слой работы с LLM в `main-srv/src/model_service/`: роутер `model_service.py` (singleton) и провайдеры `providers/` (`base.py`, `local_llama.py`, `external_dashscope.py`).
 - Добавлен конфиг роутинга моделей `main-srv/configs/model_routing.yaml` и скрипт запуска локального llama-server `main-srv/scripts/start_llama-server.sh` (хост `0.0.0.0`, контекст 262144).
 - Сигнатуры `generate()` приведены к единому виду: все sampling-параметры имеют значения по умолчанию (`max_tokens=131072`), поэтому лишние/недостающие параметры в промпте не роняют запуск; payload собирается через whitelist поддерживаемых полей.
