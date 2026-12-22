@@ -11,6 +11,16 @@
 - Исправлены опечатка `enabled: ture` и паттерны роутинга `qwen3.8*`/`qwen4*` в `model_routing.yaml`.
 - Версии модулей `model_service` приведены к `0.1.0`; дефолты контекста — `n_ctx=262144`, `max_tokens=131072`.
 - Добавлена зависимость `httpx` в `pyproject.toml` и `main-srv/requirements.txt` (`httpx==0.29.0`).
+- Интегрирован полный цикл «вопрос → ответ»: `interfaces/console_interface.py` (prompt_toolkit, горячие клавиши Enter/Alt+Enter/Ctrl+N/Ctrl+D/Ctrl+C) и `session_services/session_manager.py` (привязка акторов, сессии, диалоги, ожидание ответа агента в БД); `main.py` теперь запускает консоль вместо `while True: sleep` и закрывает зависшие сессии при старте.
+- `session_manager.py` переведён с psycopg2 на psycopg 3 (`dict_row`, `Jsonb` для `metadata`); версии новых модулей/пакетов приведены к `0.1.0`.
+- Добавлена зависимость `prompt_toolkit` в `pyproject.toml` и `main-srv/requirements.txt` (`prompt_toolkit==3.0.53`).
+- Исправлены ошибки psycopg 3 при полном цикле «вопрос → ответ»: UUID-значения из БД (`task_id`, `parent_task_id`, `dialogue_id`, `user_actor_id`, `prompt_id`) приводятся к строке (`str`), иначе падало на `id[:8]` и на сериализации `Jsonb`.
+- В `session_manager._query` добавлен `cast(LiteralString, sql)` — снята ошибка типизации psycopg 3 (Pylance).
+- `metrics.llm_internal.model` теперь пишется по фактической модели от llama-server (basename поля `model` ответа), а не по логическому имени из промпта; промпт `agent_core_identity` в БД приведён к `Qwen3.5-9B-UD-Q4_K_XL.gguf`.
+- Убран хардкод таймаута ожидания ответа (320 с) в консольном интерфейсе: `console_interface` вызывает `wait_for_agent_response` без явного лимита, а `SessionManager` берёт его из новой настройки `settings.dialogues.response_wait_timeout_seconds` (миграция `V002_response_wait_timeout.sql`, по умолчанию 1200 с, fallback 900 с). Значение согласовано с `local_llama.timeout = 900` в `model_routing.yaml`.
+- `wait_for_agent_response` теперь завершает ожидание по статусу задачи: если задача генерации стала `failed` (например, HTTP-таймаут llama-server), консоль сразу получает `RuntimeError`, а не ждёт полный таймаут.
+- В `local_llama` добавлен проброс `reasoning_budget_tokens` / `reasoning_budget_message` (whitelist extra-параметров) — можно ограничивать «зацикливание» reasoning модели Qwen3.5 через параметры промпта.
+- `reasoning_budget_tokens` / `reasoning_budget_message` добавлены в whitelist `safe_params` в `response_composer`; в промпте `agent_core_identity` (БД) задан `reasoning_budget_tokens = 25000`.
 
 ## 20/12/2026
 - Создан `pyproject.toml` (Python >=3.13, лицензия AGPL-3.0, dev-зависимость — `pytest`).

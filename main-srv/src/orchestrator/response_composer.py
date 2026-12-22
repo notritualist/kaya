@@ -152,8 +152,8 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
                 return
 
             user_content = msg["row_text"]
-            dialogue_id = msg["dialogue_id"]
-            user_actor_id = msg["actor_id"]
+            dialogue_id = str(msg["dialogue_id"])
+            user_actor_id = str(msg["actor_id"])
             user_msg_timestamp = msg["timestamp"]
             dialogue_status = str(msg["dialogue_status"])
 
@@ -189,7 +189,7 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
                 complete_task_error(task_id, error_module="response_composer", error_message=error_msg)
                 return
 
-            prompt_id = prompt["id"]
+            prompt_id = str(prompt["id"])
             raw_system_prompt = prompt["text"]
             model_params = prompt["params"] or {}
 
@@ -322,7 +322,8 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
         k: v for k, v in model_params.items()
         if k in [
             "temperature", "top_p", "top_k", "min_p", "max_tokens",
-            "presence_penalty", "repetition_penalty", "stop", "chat_template_kwargs"
+            "presence_penalty", "repetition_penalty", "stop", "chat_template_kwargs",
+            "reasoning_budget_tokens", "reasoning_budget_message"
         ]
     }
 

@@ -9,6 +9,7 @@
 #   psycopg-c   -> C implementation of the psycopg 3 driver (faster, installed as extra)
 #   httpx       -> HTTP client for LLM providers (local llama-server, DashScope)
 #   tiktoken    -> OpenAI BPE tokenizer for API models (qwen4 tiktoken ranks)
+#   prompt_toolkit -> console interface (multi-line input, hotkeys)
 #
 # Install:  main-srv/.venv/bin/pip install -r main-srv/requirements.txt
 numpy==2.5.5
@@ -18,3 +19,4 @@ psycopg==3.3.10
 psycopg-c==3.3.10
 httpx==0.29.0
 tiktoken==0.14.0
+prompt_toolkit==3.0.53

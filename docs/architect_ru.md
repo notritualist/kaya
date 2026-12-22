@@ -16,7 +16,7 @@ kaya/
 │   ├── gguf_tokenizer.py       # Извлечение tokenizer.json из GGUF и проверка через llama-tokenize
 │   └── gguf_tokenizer.FAQ.md   # Краткая справка по скрипту (английский + русский)
 └── main-srv/               # Главный физический сервер агента
-    ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken)
+    ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit)
     ├── configs/            # Конфиги локального PostgreSQL 18 + pgvector
     │   ├── docker-compose.yaml   # Сервис kaya_db_postgres (pgvector, порт 5432, bind-том db/pg_data)
     │   ├── postgresql.conf       # Тюнинг PostgreSQL под SSD
@@ -32,7 +32,7 @@ kaya/
     │   ├── qwen3_8/        # tokenizer.json для API-модели Qwen3.8 (bf16)
     │   └── qwen4/          # tiktoken ranks-файл для API-модели Qwen4
     ├── src/                # Исходный код агента (корень импортов)
-    │   ├── main.py         # Точка входа: логи + проверка схемы Postgres + запуск оркестратора
+    │   ├── main.py         # Точка входа: логи + проверка схемы Postgres + закрытие зависших сессий + оркестратор + консоль
     │   ├── version.py      # Версия агента из pyproject.toml
     │   ├── db_manager/     # Хранилище агента (PostgreSQL, psycopg 3)
     │   │   ├── db_manager.py            # Загрузка конфига Postgres + проверка схемы
@@ -53,6 +53,10 @@ kaya/
     │   ├── services/       # Общие сервисы
     │   │   ├── service_metrics.py       # Статусы задач/шагов, метрики и артефакты LLM
     │   │   └── tokens_counter.py        # Подсчёт токенов (HF tokenizer.json + tiktoken)
-    │   └── dialog_services/ # Жизненный цикл диалогов
-    │       └── dialogue_manager.py      # Таймауты, ротация, темы диалогов
+    │   ├── dialog_services/ # Жизненный цикл диалогов
+    │   │   └── dialogue_manager.py      # Таймауты, ротация, темы диалогов
+    │   ├── interfaces/     # Пользовательские интерфейсы
+    │   │   └── console_interface.py     # Консоль (prompt_toolkit, горячие клавиши)
+    │   └── session_services/ # Сессии и сообщения пользователя
+    │       └── session_manager.py       # Привязка акторов, сессии, ожидание ответа агента
     └── llama.cpp/          # Git-сабмодуль llama.cpp (v1.2.0), локальный инференс LLM

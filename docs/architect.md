@@ -16,7 +16,7 @@ kaya/
 │   ├── gguf_tokenizer.py       # Extract tokenizer.json from GGUF and verify via llama-tokenize
 │   └── gguf_tokenizer.FAQ.md   # Short FAQ for the script (English + Russian)
 └── main-srv/               # Main physical server of the agent
-    ├── requirements.txt    # Pinned runtime deps (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken)
+    ├── requirements.txt    # Pinned runtime deps (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit)
     ├── configs/            # Local PostgreSQL 18 + pgvector configs
     │   ├── docker-compose.yaml   # kaya_db_postgres service (pgvector, port 5432, bind mount db/pg_data)
     │   ├── postgresql.conf       # PostgreSQL tuning for SSD
@@ -32,7 +32,7 @@ kaya/
     │   ├── qwen3_8/        # tokenizer.json for the Qwen3.8 API model (bf16)
     │   └── qwen4/          # tiktoken ranks file for the Qwen4 API model
     ├── src/                # Agent source code (import root)
-    │   ├── main.py         # Entry point: logging + Postgres schema check + orchestrator start
+    │   ├── main.py         # Entry point: logging + Postgres schema check + dangling-session close + orchestrator + console
     │   ├── version.py      # Agent version loaded from pyproject.toml
     │   ├── db_manager/     # Agent storage (PostgreSQL, psycopg 3)
     │   │   ├── db_manager.py            # Load Postgres config + ensure schema ready
@@ -53,6 +53,10 @@ kaya/
     │   ├── services/       # Shared services
     │   │   ├── service_metrics.py       # Task/step statuses, LLM metrics and artifacts
     │   │   └── tokens_counter.py        # Token counting (HF tokenizer.json + tiktoken)
-    │   └── dialog_services/ # Dialogue lifecycle
-    │       └── dialogue_manager.py      # Timeouts, rotation, dialogue topics
+    │   ├── dialog_services/ # Dialogue lifecycle
+    │   │   └── dialogue_manager.py      # Timeouts, rotation, dialogue topics
+    │   ├── interfaces/     # User interaction interfaces
+    │   │   └── console_interface.py     # Console (prompt_toolkit, hotkeys)
+    │   └── session_services/ # Sessions and user messages
+    │       └── session_manager.py       # Actor binding, sessions, agent-response waiting
     └── llama.cpp/          # llama.cpp git submodule (v1.2.0), local LLM inference

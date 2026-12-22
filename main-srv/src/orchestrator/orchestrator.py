@@ -129,25 +129,35 @@ def _get_pending_task(db_config: dict, task_type_name: str):
             if not task:
                 return None
 
-            # === ПРОВЕРКА ЗАВИСИМОСТИ ===
+            # psycopg 3 возвращает UUID-колонки как uuid.UUID, а весь остальной
+            # код проекта работает с ID как со строками — нормализуем сразу,
+            # чтобы дальше не падало на `task_id[:8]`.
+            task_id = str(task['id'])
             parent_id = task.get('parent_task_id')
-            if parent_id:
+            parent_id_str = str(parent_id) if parent_id else None
+
+            # === ПРОВЕРКА ЗАВИСИМОСТИ ===
+            if parent_id_str:
                 cur.execute("""
                     SELECT status FROM orchestrator.orchestrator_tasks WHERE id = %s
-                """, (parent_id,))
+                """, (parent_id_str,))
                 parent_row = cur.fetchone()
                 
                 # Если родитель не завершён — пропускаем задачу в этом пульсе
                 if not parent_row or parent_row['status'] != 'completed':
                     logger.debug(
-                        f"Task {task['id'][:8]} skipped: parent {parent_id[:8]} "
+                        f"Task {task_id[:8]} skipped: parent {parent_id_str[:8]} "
                         f"status={parent_row['status'] if parent_row else 'missing'}"
                     )
                     # Снимаем блокировку, возвращая задачу в очередь
                     conn.rollback()
                     return None
             
-            return task
+            return {
+                "id": task_id,
+                "input_data": task["input_data"],
+                "parent_task_id": parent_id_str,
+            }
 
 def _handle_answer_generation(task_id: str, input_data: dict) -> None:
     """

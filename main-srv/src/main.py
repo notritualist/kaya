@@ -6,19 +6,22 @@ Main launch module of agent.
 Sequence:
 1. Logging setup
 2. Postgres schema check
-3. Start the background task orchestrator
+3. Close dangling sessions/dialogues
+4. Start the background task orchestrator
+5. Run the console interface (question → answer loop)
 """
 
 __version__ = "0.1.0"
 __description__ = "Main launch module of agent"
 
 import sys
-import time
 import logging
 from pathlib import Path
 from version import __version__ as agent_version # Версия агента
 from db_manager.db_manager import load_postgres_config, ensure_postgres_schema_ready
 from orchestrator.orchestrator import start_orchestrator
+from session_services.session_manager import SessionManager
+from interfaces.console_interface import run_console_interface
 
 
 def setup_logging():
@@ -73,7 +76,9 @@ def main():
     Последовательность:
     1. Логгирование старта агента
     2. Загрузка и проверка схемы БД Postgres
-    3. Запуск фонового оркестратора задач
+    3. Закрытие зависших сессий/диалогов
+    4. Запуск фонового оркестратора задач
+    5. Запуск консольного интерфейса (цикл вопрос → ответ)
     """
     # Инициализация логгирования
     success = False
@@ -89,20 +94,23 @@ def main():
             logger.critical(f"Postgres database schema initialization failed")
             return 1
 
-        # 3. Запускаем фоновый оркестратор задач (daemon-поток)
+        # 3. Закрываем зависшие сессии и диалоги, оставшиеся после прошлого запуска.
+        # Иначе старые «active» записи мешали бы корректному подсчёту и ротации.
+        closed_sessions = SessionManager.close_dangling_sessions(postgres_config)
+        logger.info("Closed %d dangling session(s) on startup", closed_sessions)
+
+        # 4. Запускаем фоновый оркестратор задач (daemon-поток)
         start_orchestrator()
 
         # Флаг успеха поднимаем только после того, как выполнены ВСЕ шаги старта
         success = True
 
-        # 4. Держим главный поток живым, пока работает оркестратор.
-        # TODO(agent-core): заменить на цикл console_interface / session_manager,
-        # когда эти модули появятся в проекте.
-        try:
-            while True:
-                time.sleep(3600)
-        except KeyboardInterrupt:
-            logger.info("Shutdown requested via KeyboardInterrupt")
+        # 5. Запускаем консольный интерфейс: полный цикл вопрос → ответ.
+        # Оркестратор работает в фоновом потоке и обрабатывает задачи генерации
+        # ответа, которые создаёт интерфейс через orchestrator.on_user_message().
+        exit_code = run_console_interface(postgres_config, agent_version)
+        logger.info("Console interface finished with exit code %d", exit_code)
+        return exit_code
 
     except Exception as e:
         logger.critical(f"Critical startup error {e}", exc_info=True)

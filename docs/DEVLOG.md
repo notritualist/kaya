@@ -11,6 +11,16 @@
 - Fixed the `enabled: ture` typo and the `qwen3.8*`/`qwen4*` routing patterns in `model_routing.yaml`.
 - Normalized `model_service` module versions to `0.1.0`; context defaults are `n_ctx=262144`, `max_tokens=131072`.
 - Added the `httpx` dependency to `pyproject.toml` and `main-srv/requirements.txt` (`httpx==0.29.0`).
+- Integrated the full question → answer cycle: `interfaces/console_interface.py` (prompt_toolkit, hotkeys Enter/Alt+Enter/Ctrl+N/Ctrl+D/Ctrl+C) and `session_services/session_manager.py` (actor binding, sessions, dialogues, waiting for the agent response in the DB); `main.py` now runs the console instead of `while True: sleep` and closes dangling sessions on startup.
+- Migrated `session_manager.py` from psycopg2 to psycopg 3 (`dict_row`, `Jsonb` for `metadata`); normalized the new module/package versions to `0.1.0`.
+- Added the `prompt_toolkit` dependency to `pyproject.toml` and `main-srv/requirements.txt` (`prompt_toolkit==3.0.53`).
+- Fixed psycopg 3 issues in the full question → answer cycle: UUID values from the DB (`task_id`, `parent_task_id`, `dialogue_id`, `user_actor_id`, `prompt_id`) are now converted to `str`, otherwise code crashed on `id[:8]` and on `Jsonb` serialization.
+- Added `cast(LiteralString, sql)` in `session_manager._query` — removes the psycopg 3 typing error (Pylance).
+- `metrics.llm_internal.model` now stores the actual model reported by llama-server (basename of the response `model` field) instead of the logical prompt model name; the `agent_core_identity` prompt in the DB was aligned to `Qwen3.5-9B-UD-Q4_K_XL.gguf`.
+- Removed the hardcoded response-wait timeout (320 s) in the console interface: `console_interface` now calls `wait_for_agent_response` without an explicit limit, and `SessionManager` reads it from the new `settings.dialogues.response_wait_timeout_seconds` setting (migration `V002_response_wait_timeout.sql`, default 1200 s, fallback 900 s). Aligned with `local_llama.timeout = 900` in `model_routing.yaml`.
+- `wait_for_agent_response` now finishes based on task status: if the generation task became `failed` (e.g., llama-server HTTP timeout), the console immediately raises `RuntimeError` instead of waiting the full timeout.
+- Added `reasoning_budget_tokens` / `reasoning_budget_message` passthrough in `local_llama` (extra-params whitelist) so Qwen3.5 reasoning looping can be bounded via prompt params.
+- `reasoning_budget_tokens` / `reasoning_budget_message` added to the `safe_params` whitelist in `response_composer`; the `agent_core_identity` prompt (DB) now sets `reasoning_budget_tokens = 25000`.
 
 ## 20/12/2026
 - Added `pyproject.toml` (Python >=3.13, AGPL-3.0 license, dev dependency: `pytest`).

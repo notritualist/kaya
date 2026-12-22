@@ -16,6 +16,7 @@ __description__ = "Local llama-server provider via HTTP API"
 
 import logging
 import time
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 import httpx
 
@@ -29,6 +30,8 @@ logger = logging.getLogger(__name__)
 # избыточные параметры из промпта не роняли сервер.
 SUPPORTED_EXTRA_PARAMS = {
     "chat_template_kwargs",  # например {"enable_thinking": true} для Qwen3.5
+    "reasoning_budget_tokens",  # лимит токенов reasoning (-1 = без лимита, см. llama-server)
+    "reasoning_budget_message",  # сообщение, вставляемое при исчерпании бюджета reasoning
     "seed",
     "ignore_eos",
     "repeat_last_n",
@@ -135,7 +138,16 @@ class LocalLlamaProvider(LLMProvider):
             usage = raw_data.get("usage", {})
             timings = raw_data.get("timings", {})
             model_info = self.models_config.get(model_name, {})
-            
+
+            # llama-server возвращает в поле model полный путь к файлу модели.
+            # В метрики пишем фактическое имя файла (basename), чтобы в
+            # metrics.llm_internal попадала реально обслуживаемая модель, а не
+            # логическое имя из промпта. Если сервер имя не вернул — откатываемся
+            # на логическое model_name, переданное клиентом.
+            server_model_raw = raw_data.get("model") or ""
+            server_model_name = Path(server_model_raw).name if server_model_raw else ""
+            metric_model_name = server_model_name or model_name
+
             return {
                 "success": True,
                 "response": content,
@@ -154,9 +166,7 @@ class LocalLlamaProvider(LLMProvider):
                         "predicted_per_second": timings.get("predicted_per_second", 0.0),
                         "predicted_ms": timings.get("predicted_ms", 0.0)
                     },
-                    # llama-server возвращает в поле model полный путь к файлу модели,
-                    # поэтому сохраняем логическое имя, переданное клиентом.
-                    "model": model_name,
+                    "model": metric_model_name,
                     "id": raw_data.get("id", ""),
                     "host_nctx": model_info.get("n_ctx", 262144)
                 },
