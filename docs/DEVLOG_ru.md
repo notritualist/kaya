@@ -1,5 +1,12 @@
 # Журнал разработки Kaya
 
+## 23/12/2026
+- Исправлен расчёт `users.sessions.sleep_duration`: простой считается от реального окончания предыдущей сессии, а не от момента перезапуска агента. `SessionManager.close_dangling_sessions()` теперь пишет в `closed_at` зависшей сессии время её последней реальной активности (максимум из `created_at`, последнего `dialogues.row_messages.timestamp` и `dialogues.dialogues.last_activity_at`), а не `NOW()`.
+- `SessionManager.create_session()` берёт предыдущую завершённую сессию актора по `created_at`, для `system_restart`-сессий определяет реальное окончание по последней активности и считает `sleep_duration` в Python.
+- `users.sessions.sleep_duration` переведён в формат «минуты.секунды» (mm.ss): целая часть — минуты, две цифры после точки — секунды (3.16 = 3 мин 16 с, 1445.34 = 1445 мин 34 с). Микросекунды у меток времени отбрасываются (`date_trunc('second', ...)`), поэтому значение точно совпадает с разницей видимых в БД времён; при отсутствии предыдущей сессии — `NULL`, отрицательная разница обрезается до 0.
+- Снят триггер `trg_sessions_update_updated_at` с `users.sessions`: функция `common.update_updated_at_column()` писала `updated_at = now()` при любом `UPDATE` (закрытие сессии, миграции), из-за чего `updated_at` перестал быть меткой времени последнего сообщения и совпадал с `closed_at`. Теперь `updated_at` обновляется только явно через `SessionManager.update_activity()`.
+- Одна миграция `V003_sleep_duration_fix.sql`: снятие триггера, бэкфилл `closed_at` для исторических `system_restart`-сессий (по последней активности), восстановление `updated_at` по последнему сообщению, пересчёт `sleep_duration` в формате mm.ss, обновление комментария колонки. Применена, `architect.schema_version` → `V003`.
+
 ## 21/12/2026
 - Интегрирован фоновый оркестратор задач из форка (`main-srv/src/orchestrator/`, `main-srv/src/services/`, `main-srv/src/dialog_services/`): все модули переведены с psycopg2 на psycopg 3, версии выровнены до `0.1.0`; `main.py` запускает оркестратор как daemon-поток.
 - Добавлен model-aware подсчёт токенов (`services/tokens_counter.py` + `configs/tokenizers.yaml`): HF `tokenizer.json` для локальных GGUF/Qwen3.8 и tiktoken ranks-файл для Qwen4 (пакет `tiktoken` добавлен в зависимости).

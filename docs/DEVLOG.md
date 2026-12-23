@@ -1,5 +1,12 @@
 # Kaya Development Log
 
+## 23/12/2026
+- Fixed the `users.sessions.sleep_duration` calculation: idle time is now measured from the real end of the previous session instead of the agent restart moment. `SessionManager.close_dangling_sessions()` now stores the session's last real activity time in `closed_at` (max of `created_at`, the last `dialogues.row_messages.timestamp` and `dialogues.dialogues.last_activity_at`) instead of `NOW()`.
+- `SessionManager.create_session()` picks the actor's previous completed session by `created_at`, resolves the real end of `system_restart` sessions from their last activity and computes `sleep_duration` in Python.
+- `users.sessions.sleep_duration` now uses the "minutes.seconds" (mm.ss) format: the integer part is minutes and the two digits after the point are seconds (3.16 = 3 min 16 s, 1445.34 = 1445 min 34 s). Timestamps are truncated to seconds (`date_trunc('second', ...)`) so the value matches the visible DB timestamps exactly; `NULL` when there is no previous session, negative deltas are clamped to 0.
+- Dropped the `trg_sessions_update_updated_at` trigger on `users.sessions`: `common.update_updated_at_column()` wrote `updated_at = now()` on any `UPDATE` (session close, migrations), so `updated_at` stopped being the last-message timestamp and matched `closed_at`. `updated_at` is now updated explicitly via `SessionManager.update_activity()` only.
+- Single migration `V003_sleep_duration_fix.sql`: drops the trigger, backfills `closed_at` for historical `system_restart` sessions (from the last activity), restores `updated_at` from the last message, recalculates `sleep_duration` in mm.ss and updates the column comment. Applied, `architect.schema_version` -> `V003`.
+
 ## 21/12/2026
 - Integrated the background task orchestrator from the fork (`main-srv/src/orchestrator/`, `main-srv/src/services/`, `main-srv/src/dialog_services/`), migrated all of them from psycopg2 to psycopg 3 and normalized module versions to `0.1.0`; `main.py` now starts the orchestrator as a daemon thread.
 - Added model-aware token counting (`services/tokens_counter.py` + `configs/tokenizers.yaml`): per-model HF `tokenizer.json` for local GGUF/Qwen3.8 and a tiktoken ranks file for Qwen4 (via the `tiktoken` package, added to dependencies).

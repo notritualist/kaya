@@ -6,7 +6,8 @@ Session and dialogue manager for agent interfaces.
 Responsibilities:
 - Binds console users (console:<username>) to actors (owner/user).
 - Creates physical sessions in users.sessions.
-- Stores sleep_duration in seconds between the previous and current session.
+- Stores sleep_duration as mm.ss minutes with two-digit seconds (3.16 = 3 min 16 s)
+  between the previous and current session.
 - Delegates the dialogue lifecycle to dialog_services.dialogue_manager.
 - Saves user messages to dialogues.row_messages with a mandatory dialogue_id.
 - Autofills dialogue_topic from the first user message without calling an LLM.
@@ -47,7 +48,8 @@ class SessionManager:
     - Логический диалог (dialogues.dialogues) создаётся лениво при первом сообщении
     - Таймаут неактивности и ручное завершение диалога (Ctrl+N) обрабатываются прозрачно
     - Все сообщения пишутся в dialogues.row_messages с обязательным dialogue_id
-    - sleep_duration хранит простой в секундах между предыдущей и текущей сессией
+    - sleep_duration хранит простой между предыдущей и текущей сессией
+      в формате «минуты.секунды» (mm.ss): 3.16 = 3 мин 16 с
     
     Атрибуты:
         db_config (dict): параметры подключения к PostgreSQL
@@ -239,6 +241,12 @@ class SessionManager:
         Завершает зависшие активные сессии и диалоги при перезапуске системы.
         Вызывается из main.py перед стартом интерфейса.
         Сначала закрывает диалоги (reason='system_restart'), затем сессии.
+
+        ВАЖНО: closed_at выставляется не как NOW() (момент перезапуска агента),
+        а как время последней реальной активности сессии — максимум из времени
+        создания сессии, времени последнего сообщения и времени последней
+        активности её диалогов. Иначе простой (sleep_duration) следующей сессии
+        считался бы от момента перезапуска агента, а не от конца прошлой сессии.
         
         Args:
             db_config: параметры подключения к PostgreSQL
@@ -254,10 +262,24 @@ class SessionManager:
             with psycopg.connect(**db_config) as conn:
                 with conn.cursor() as cur:
                     cur.execute("""
-                        UPDATE users.sessions
-                        SET status = 'completed'::session_status, closed_at = NOW(), updated_at = NOW(), 
+                        UPDATE users.sessions s
+                        SET status = 'completed'::session_status,
+                            closed_at = GREATEST(
+                                s.created_at,
+                                COALESCE((
+                                    SELECT MAX(m.timestamp)
+                                    FROM dialogues.row_messages m
+                                    JOIN dialogues.dialogues d ON d.id = m.dialogue_id
+                                    WHERE d.session_id = s.id
+                                ), s.created_at),
+                                COALESCE((
+                                    SELECT MAX(d2.last_activity_at)
+                                    FROM dialogues.dialogues d2
+                                    WHERE d2.session_id = s.id
+                                ), s.created_at)
+                            ),
                             reason = 'system_restart'::session_close_reason
-                        WHERE status = 'active'
+                        WHERE s.status = 'active'::session_status
                     """)
                     count = cur.rowcount
                     conn.commit()
@@ -274,8 +296,9 @@ class SessionManager:
         Создаёт новую физическую сессию.
         
         Логика:
-        1. Читаем closed_at последней завершённой сессии для расчёта sleep_duration.
-        2. Вставляем новую запись в users.sessions со статусом 'active'.
+        1. Находим предыдущую сессию актора и её реальное окончание.
+        2. Вставляем новую запись в users.sessions со статусом 'active',
+           в sleep_duration пишем простой в формате mm.ss (3.16 = 3 мин 16 с).
         
         Returns:
             str: UUID новой сессии.
@@ -292,15 +315,58 @@ class SessionManager:
         
         logger.info("Creating new session...")
         
-        # Вычисляем sleep_duration в секундах: простой с момента закрытия
-        # предыдущей сессии. Если предыдущей сессии нет — в БД уйдёт NULL.
-        last_closed = self._query("""
-            SELECT closed_at FROM users.sessions
-            WHERE actor_id = %s AND status = 'completed'
-            ORDER BY closed_at DESC LIMIT 1
+        # === ШАГ 1: Реальное окончание предыдущей сессии ===
+        # Берём последнюю по времени создания завершённую сессию актора.
+        # Если сессия была закрыта при перезапуске агента (system_restart),
+        # её closed_at может быть моментом перезапуска, поэтому для неё
+        # реальным окончанием считаем последнюю активность: максимум из
+        # времени создания сессии, времени последнего сообщения и времени
+        # последней активности её диалогов.
+        # Если предыдущей сессии нет — вернётся None и sleep_duration = NULL.
+        prev_session = self._query("""
+            SELECT
+                CASE
+                    WHEN s.reason = 'system_restart'::session_close_reason THEN GREATEST(
+                        s.created_at,
+                        COALESCE((
+                            SELECT MAX(m.timestamp)
+                            FROM dialogues.row_messages m
+                            JOIN dialogues.dialogues d ON d.id = m.dialogue_id
+                            WHERE d.session_id = s.id
+                        ), s.created_at),
+                        COALESCE((
+                            SELECT MAX(d2.last_activity_at)
+                            FROM dialogues.dialogues d2
+                            WHERE d2.session_id = s.id
+                        ), s.created_at)
+                    )
+                    ELSE COALESCE(s.closed_at, s.created_at)
+                END AS prev_end
+            FROM users.sessions s
+            WHERE s.actor_id = %s AND s.status = 'completed'::session_status
+            ORDER BY s.created_at DESC
+            LIMIT 1
         """, params=(self.actor_id,), fetch=True)
         
-        last_closed_at = last_closed['closed_at'] if last_closed else None
+        prev_end = prev_session['prev_end'] if prev_session else None
+        
+        # Простой в формате «минуты.секунды» (mm.ss): целая часть — минуты,
+        # две цифры после точки — секунды (3.16 = 3 мин 16 с).
+        # Микросекунды у обеих меток отбрасываем, чтобы значение точно
+        # совпадало с метками времени, которые видно в БД.
+        # Отрицательную разницу (рассинхрон часов) обрезаем до нуля.
+        sleep_duration: Optional[float] = None
+        if prev_end is not None:
+            now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+            prev_end_utc = prev_end.replace(microsecond=0)
+            total_seconds = max(int((now_utc - prev_end_utc).total_seconds()), 0)
+            sleep_duration = round(
+                total_seconds // 60 + (total_seconds % 60) / 100, 2
+            )
+            logger.debug(
+                f"Previous session ended at {prev_end_utc}, "
+                f"sleep_duration={sleep_duration} ({total_seconds} sec)"
+            )
         
         conn = self._get_conn()
         try:
@@ -310,13 +376,13 @@ class SessionManager:
                     INSERT INTO users.sessions (
                         actor_id, actor_external_id, status, agent_version, sleep_duration
                     ) VALUES (
-                        %s, %s, 'active', %s, EXTRACT(EPOCH FROM (NOW() - %s::timestamptz))
+                        %s, %s, 'active', %s, %s
                     ) RETURNING id
                 """, (
                     self.actor_id,
                     self.actor_external_id,
                     self.agent_version,
-                    last_closed_at
+                    sleep_duration
                 ))
                 session_row = cur.fetchone()
                 if not session_row:
