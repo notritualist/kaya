@@ -8,12 +8,13 @@ Features:
 - Extracts content and reasoning_content from Qwen3.5 responses.
 - Stores the logical model name instead of the server-side file path.
 - Retries once when the model returns empty content.
-- Collects usage and timing metrics for metrics.llm_internal.
+- Collects usage and timing metrics for metrics.llm_metrics.
 """
 
 __version__ = "0.1.0"
 __description__ = "Local llama-server provider via HTTP API"
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -24,6 +25,17 @@ from .base import LLMProvider
 
 # Логгер для модуля
 logger = logging.getLogger(__name__)
+
+# Допустимые значения finish_reason для ENUM public.llm_finish_reason.
+# Любое другое значение провайдер нормализует в None, чтобы INSERT в метрики не падал.
+ALLOWED_FINISH_REASONS = {
+    "stop",
+    "length",
+    "tool_calls",
+    "content_filter",
+    "function_call",
+    "insufficient_system_resource",
+}
 
 # Параметры llama-server (OpenAI-совместимый API), которые разрешено
 # прокидывать из промпта как дополнительные. Остальные игнорируются, чтобы
@@ -131,17 +143,22 @@ class LocalLlamaProvider(LLMProvider):
         Парсит ответ llama-server и извлекает content + reasoning_content.
         """
         try:
-            message = raw_data["choices"][0]["message"]
+            choice = raw_data["choices"][0]
+            message = choice["message"]
             content = message.get("content", "")
             reasoning = message.get("reasoning_content", "")  # ← отдельное поле!
-            
+
+            # finish_reason нормализуем к значениям ENUM public.llm_finish_reason.
+            raw_finish_reason = choice.get("finish_reason")
+            finish_reason = raw_finish_reason if raw_finish_reason in ALLOWED_FINISH_REASONS else None
+
             usage = raw_data.get("usage", {})
             timings = raw_data.get("timings", {})
             model_info = self.models_config.get(model_name, {})
 
             # llama-server возвращает в поле model полный путь к файлу модели.
             # В метрики пишем фактическое имя файла (basename), чтобы в
-            # metrics.llm_internal попадала реально обслуживаемая модель, а не
+            # metrics.llm_metrics попадала реально обслуживаемая модель, а не
             # логическое имя из промпта. Если сервер имя не вернул — откатываемся
             # на логическое model_name, переданное клиентом.
             server_model_raw = raw_data.get("model") or ""
@@ -152,6 +169,9 @@ class LocalLlamaProvider(LLMProvider):
                 "success": True,
                 "response": content,
                 "reasoning_content": reasoning,
+                # Полный сырой ответ llama-server (как есть, JSON-строкой)
+                # для metrics.llm_artifacts.raw_response.
+                "raw_response": json.dumps(raw_data, ensure_ascii=False),
                 "metrics": {
                     "usage": {
                         "prompt_tokens": usage.get("prompt_tokens", 0),
@@ -168,6 +188,11 @@ class LocalLlamaProvider(LLMProvider):
                     },
                     "model": metric_model_name,
                     "id": raw_data.get("id", ""),
+                    # Идентификатор запроса от сервера (единообразно с внешними API)
+                    "external_request_id": raw_data.get("id", ""),
+                    "finish_reason": finish_reason,
+                    # Доп. данные, которые отдал сервер, но для которых нет отдельных колонок
+                    "usage_extra": {"timings": timings} if timings else None,
                     "host_nctx": model_info.get("n_ctx", 262144)
                 },
                 "error": ""

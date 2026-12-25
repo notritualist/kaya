@@ -202,7 +202,7 @@ class ModelService:
             }
         
         # 3. Делегируем вызов провайдеру
-        return provider.generate(
+        result = provider.generate(
             messages=messages,
             model_name=model_name,
             temperature=temperature,
@@ -216,6 +216,16 @@ class ModelService:
             stop=stop,
             **extra_params
         )
+
+        # 4. Добавляем в результат служебные поля маршрутизации, чтобы вышестоящий
+        #    код (response_composer) записал их в metrics.llm_metrics:
+        #    - provider_name — имя провайдера (local_llama, dashscope, deepseek, grok...);
+        #    - source — источник запроса из конфига (local-api | external-api).
+        provider_config = self.providers_config.get(provider_name, {})
+        result["provider_name"] = provider_name
+        result["source"] = provider_config.get("source", "local-api")
+
+        return result
     
     def is_available(self, model_name: Optional[str] = None) -> bool:
         """Проверка доступности провайдера для модели."""

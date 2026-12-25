@@ -323,7 +323,7 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
         if k in [
             "temperature", "top_p", "top_k", "min_p", "max_tokens",
             "presence_penalty", "repetition_penalty", "stop", "chat_template_kwargs",
-            "reasoning_budget_tokens", "reasoning_budget_message"
+            "reasoning_budget_tokens", "reasoning_budget_message", "enable_thinking"
         ]
     }
 
@@ -373,6 +373,12 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
     timings = metrics.get("timings", {})
     usage = metrics.get("usage", {})
 
+    # Время генерации ответа: predicted_ms — это время декодирования
+    # (от llama-server) или полное время запроса (для внешнего API).
+    # Если поле не пришло — оставляем NULL, а не 0.
+    predicted_ms = timings.get("predicted_ms")
+    resp_time = predicted_ms / 1000 if predicted_ms is not None else None
+
     llm_metric_id = save_llm_metrics(
         orchestrator_step_id=step_id,
         prompt_id=prompt_id,
@@ -384,24 +390,28 @@ def compose_final_response(task_id: str, input_data: Dict[str, Any]) -> None:
         completion_tokens=usage.get("completion_tokens", 0),
         total_tokens=usage.get("total_tokens", 0),
         host_nctx=metrics.get("host_nctx", 0),
-        prompt_ms=timings.get("prompt_ms", 0.0),
-        prompt_per_token_ms=timings.get("prompt_per_token_ms", 0.0),
-        prompt_per_second=timings.get("prompt_per_second", 0.0),
-        predicted_per_second=timings.get("predicted_per_second", 0.0),
-        resp_time=timings.get("predicted_ms", 0.0) / 1000,
-        net_latency=0.0,
-        full_time=0.0,
-        error_status=False
+        prompt_ms=timings.get("prompt_ms"),
+        prompt_per_token_ms=timings.get("prompt_per_token_ms"),
+        prompt_per_second=timings.get("prompt_per_second"),
+        predicted_per_second=timings.get("predicted_per_second"),
+        resp_time=resp_time,
+        net_latency=timings.get("net_latency"),
+        full_time=timings.get("full_time"),
+        error_status=False,
+        source=result.get("source", "local-api"),
+        provider=result.get("provider_name"),
+        finish_reason=metrics.get("finish_reason"),
+        external_request_id=metrics.get("external_request_id"),
+        usage_extra=metrics.get("usage_extra")
     )
 
-    # === 13 Сохранение артефактов (полный промпт + ответ + параметры) ===
+    # === 13 Сохранение артефактов (полный промпт + сырой ответ сервера + параметры) ===
     save_llm_artifacts(
         llm_metric_id=llm_metric_id,
         orchestrator_step_id=step_id,
         messages=messages,
-        raw_response=clean_response,
+        raw_response=result.get("raw_response", ""),
         final_params=safe_params,
-        reasoning_id=reasoning_id,
     )
 
     # === 14. Расчёт задержки ответа (answer_latency) ===

@@ -38,13 +38,14 @@ kaya/
     │   │   ├── db_manager.py            # Load Postgres config + ensure schema ready
     │   │   └── migrations/              # Schema migrations
     │   │       ├── pg_migration_manager.py  # Applies pending SQL migrations (ClientCursor)
-    │   │       └── V001_initial.sql         # Initial schema, enums, triggers, seeds
+    │   │       ├── V001_initial.sql         # Initial schema, enums, triggers, seeds
+    │   │       └── V004_llm_metrics.sql     # LLM metrics: llm_metrics (ENUM source/finish_reason), raw raw_response without reasoning_id
     │   ├── model_service/  # LLM routing + provider implementations
     │   │   ├── model_service.py          # ModelService router (singleton)
     │   │   └── providers/                # Concrete LLM providers
     │   │       ├── base.py               # Abstract LLMProvider interface
     │   │       ├── local_llama.py        # Local llama-server provider (HTTP)
-    │   │       └── external_dashscope.py # DashScope provider (OpenAI-compatible, stub)
+    │   │       └── external_dashscope.py # DashScope provider (OpenAI-compatible external API)
     │   ├── orchestrator/   # Background task orchestrator
     │   │   ├── orchestrator.py          # Background loop: fetch and dispatch tasks
     │   │   ├── orchestrator_entry.py    # Task creation entry point

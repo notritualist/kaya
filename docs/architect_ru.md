@@ -38,13 +38,14 @@ kaya/
     │   │   ├── db_manager.py            # Загрузка конфига Postgres + проверка схемы
     │   │   └── migrations/              # Миграции схемы
     │   │       ├── pg_migration_manager.py  # Применение pending SQL-миграций (ClientCursor)
-    │   │       └── V001_initial.sql         # Начальная схема, enum-ы, триггеры, сиды
+    │   │       ├── V001_initial.sql         # Начальная схема, enum-ы, триггеры, сиды
+    │   │       └── V004_llm_metrics.sql     # Метрики LLM: llm_metrics (ENUM source/finish_reason), сырой raw_response без reasoning_id
     │   ├── model_service/  # Роутинг LLM + реализации провайдеров
     │   │   ├── model_service.py          # Роутер ModelService (singleton)
     │   │   └── providers/                # Конкретные LLM-провайдеры
     │   │       ├── base.py               # Абстрактный интерфейс LLMProvider
     │   │       ├── local_llama.py        # Локальный провайдер llama-server (HTTP)
-    │   │       └── external_dashscope.py # Провайдер DashScope (OpenAI-совместимый, заглушка)
+    │   │       └── external_dashscope.py # Провайдер DashScope (OpenAI-совместимый, внешний API)
     │   ├── orchestrator/   # Оркестратор задач (фоновый цикл)
     │   │   ├── orchestrator.py          # Фоновый цикл: извлечение и диспетчеризация задач
     │   │   ├── orchestrator_entry.py    # Точка входа создания задач

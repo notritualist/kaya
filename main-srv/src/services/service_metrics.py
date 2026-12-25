@@ -6,7 +6,7 @@ Utility module for orchestrator statuses, LLM metrics and artifacts.
 Responsibilities:
 - Mark tasks and steps as running, completed or failed.
 - Create orchestrator steps of a given step type.
-- Save LLM request metrics to metrics.llm_internal.
+- Save LLM request metrics to metrics.llm_metrics (local-api and external-api).
 - Save full LLM artifacts (messages, raw response, reasoning reference, final params,
   agent version) to metrics.llm_artifacts for analytics and debugging.
 - Save reasoning to orchestrator.reasonings.
@@ -255,19 +255,27 @@ def save_llm_metrics(
     completion_tokens: int,
     total_tokens: int,
     host_nctx: int,
-    prompt_ms: float,
-    prompt_per_token_ms: float,
-    prompt_per_second: float,
-    predicted_per_second: float,
-    resp_time: float,
-    net_latency: float,
-    full_time: float,
+    prompt_ms: Optional[float] = None,
+    prompt_per_token_ms: Optional[float] = None,
+    prompt_per_second: Optional[float] = None,
+    predicted_per_second: Optional[float] = None,
+    resp_time: Optional[float] = None,
+    net_latency: Optional[float] = None,
+    full_time: Optional[float] = None,
     error_status: bool = False,
-    error_message: Optional[str] = None
+    error_message: Optional[str] = None,
+    source: str = "local-api",
+    provider: Optional[str] = None,
+    finish_reason: Optional[str] = None,
+    external_request_id: Optional[str] = None,
+    usage_extra: Optional[Dict[str, Any]] = None
 ) -> str:
     """
-    Сохраняет метрики LLM-запроса в metrics.llm_internal.
-    
+    Сохраняет метрики LLM-запроса в metrics.llm_metrics.
+
+    Таблица хранит запросы и к локальному llama-server (source='local-api'),
+    и к внешним облачным LLM API (source='external-api').
+
     Args:
         orchestrator_step_id (str): UUID шага оркестратора, инициировавшего запрос
         prompt_id (str): UUID использованного промпта
@@ -279,17 +287,22 @@ def save_llm_metrics(
         completion_tokens (int): Токены в сгенерированном ответе
         total_tokens (int): Общее количество обработанных токенов
         host_nctx (int): Размер контекста (n_ctx) на хосте
-        prompt_ms (float): Время обработки промпта в мс
-        prompt_per_token_ms (float): Среднее время на токен промпта
-        prompt_per_second (float): Скорость обработки промпта (токенов/сек)
-        predicted_per_second (float): Скорость генерации ответа (токенов/сек)
-        resp_time (float): Общее время генерации ответа в секундах
-        net_latency (float): Сетевая задержка в секундах
-        full_time (float): Полное время выполнения запроса в секундах
+        prompt_ms (float, optional): Время обработки промпта в мс (NULL, если не применимо)
+        prompt_per_token_ms (float, optional): Среднее время на токен промпта (NULL, если не применимо)
+        prompt_per_second (float, optional): Скорость обработки промпта (токенов/сек; NULL, если не применимо)
+        predicted_per_second (float, optional): Скорость декодирования ответа (т/с; для external-api — NULL)
+        resp_time (float, optional): Общее время генерации ответа в секундах
+        net_latency (float, optional): Сетевая задержка в секундах (NULL, если не измерена)
+        full_time (float, optional): Полное время выполнения запроса в секундах
         error_time (TIMESTAMPTZ): Заполняется автоматически только при error_status=True
         error_status (bool): Флаг ошибки (по умолчанию False)
         error_message (str, optional): Текст ошибки, если была
-        
+        source (str): Источник запроса: 'local-api' или 'external-api'
+        provider (str, optional): Имя провайдера из model_routing.yaml
+        finish_reason (str, optional): Причина завершения генерации от API
+        external_request_id (str, optional): id запроса внешнего API
+        usage_extra (dict, optional): Доп. поля usage внешних API (JSONB)
+
     Returns:
         str: UUID записи метрики
     """
@@ -297,7 +310,7 @@ def save_llm_metrics(
     with psycopg.connect(**db_config) as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO metrics.llm_internal (
+                INSERT INTO metrics.llm_metrics (
                     orchestrator_step_id,
                     prompt_id,
                     host,
@@ -318,11 +331,17 @@ def save_llm_metrics(
                     error_status,
                     error_message,
                     error_time,
+                    source,
+                    provider,
+                    finish_reason,
+                    external_request_id,
+                    usage_extra,
                     agent_version,
                     timestamp
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, NOW()
                 )
                 RETURNING id
             """, (
@@ -346,15 +365,20 @@ def save_llm_metrics(
                 error_status,
                 error_message,
                 datetime.now(timezone.utc) if error_status else None,
+                source,
+                provider,
+                finish_reason,
+                external_request_id,
+                Jsonb(usage_extra) if usage_extra else None,
                 agent_version
             ))
             row = cur.fetchone()
             if row is None:
-                raise RuntimeError("INSERT into metrics.llm_internal returned no id")
+                raise RuntimeError("INSERT into metrics.llm_metrics returned no id")
             metric_id = str(row[0])
             conn.commit()
-            
-    logger.debug("LLM metrics saved: %s (step: %s)", metric_id[:8], orchestrator_step_id[:8])
+
+    logger.debug("LLM metrics saved: %s (step: %s)", metric_id[:8], (orchestrator_step_id or "none")[:8])
     return metric_id
 
 
@@ -413,7 +437,7 @@ def set_step_llm_metric_id(step_id: str, llm_metric_id: str) -> None:
     
     Args:
         step_id (str): UUID шага в orchestrator.orchestrator_steps
-        llm_metric_id (str): UUID метрики в metrics.llm_internal
+        llm_metric_id (str): UUID метрики в metrics.llm_metrics
     """
     db_config: dict = load_postgres_config()
     with psycopg.connect(**db_config) as conn:
@@ -452,21 +476,19 @@ def save_llm_artifacts(
     orchestrator_step_id: Optional[str],
     messages: List[Dict[str, str]],
     raw_response: str,
-    final_params: Dict[str, Any],
-    reasoning_id: Optional[str] = None
+    final_params: Dict[str, Any]
 ) -> str:
     """
     Сохраняет полные текстовые артефакты LLM-запроса для аналитики.
-    
+
     Args:
-        llm_metric_id: UUID из metrics.llm_internal
+        llm_metric_id: UUID из metrics.llm_metrics
         orchestrator_step_id: UUID шага оркестратора
         messages: Полный массив messages [{role, content}, ...]
-        raw_response: Сырой текстовый ответ модели
+        raw_response: Полный сырой ответ LLM-сервера/API (JSON-строка как есть,
+                      включая content, reasoning_content, usage, id, timings)
         final_params: Фактически использованные параметры генерации
-        reasoning_id: UUID рассуждения из orchestrator.reasonings или None,
-                      если модель не вернула CoT
-        
+
     Returns:
         str: UUID созданной записи
     """
@@ -476,13 +498,13 @@ def save_llm_artifacts(
             cur.execute("""
                 INSERT INTO metrics.llm_artifacts (
                     llm_metric_id, orchestrator_step_id,
-                    messages_json, raw_response, reasoning_id,
+                    messages_json, raw_response,
                     final_params, agent_version
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ) VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING id
             """, (
                 llm_metric_id, orchestrator_step_id,
-                Jsonb(messages), raw_response, reasoning_id,
+                Jsonb(messages), raw_response,
                 Jsonb(final_params), agent_version
             ))
             row = cur.fetchone()

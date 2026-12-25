@@ -1,34 +1,37 @@
 # main-srv/configs/model_routing.yaml
 
-# === Правила роутинга: модель → провайдер ===
+# === Правила роутинга: точное имя модели → провайдер ===
+# ВАЖНО: правила задаются ТОЧНЫМИ именами моделей (без масок "*").
+# Неизвестная модель не роутится никуда — роутер вернёт ошибку
+# "No provider found for model ...". Новую модель нужно явно добавить сюда.
 routing:
   rules:
-    # Локальные GGUF-модели
-    - pattern: "*.gguf"
+    # Локальные GGUF-модели (llama-server)
+    - pattern: "Qwen3.5-9B-UD-Q4_K_XL.gguf"
       provider: "local_llama"
       priority: 100
-    
-    # Qwen через DashScope (если включено)
-    - pattern: "qwen3.8*"
+      enabled: true
+
+    # Внешние модели DashScope (облачный OpenAI-compatible API)
+    - pattern: "qwen3.8-27b"
       provider: "dashscope"
       priority: 90
       enabled: true
 
-    - pattern: "qwen4*"
+    - pattern: "qwen4-35b-a3b"
       provider: "dashscope"
       priority: 80
       enabled: true
-    
-    # Fallback: всё остальное → локальный провайдер
-    - pattern: "*"
-      provider: "local_llama"
-      priority: 1
 
 # === Конфигурация провайдеров ===
+# source:
+#   local-api    — локальный LLM API (llama-server на этом/соседнем хосте)
+#   external-api — внешний облачный LLM API (DashScope, DeepSeek, Grok и т.п.)
 providers:
   local_llama:
     enabled: true
     type: "llama_server"
+    source: "local-api"
     base_url: "http://192.168.100.1:8081/v1/chat/completions"
     timeout: 900
     retry:
@@ -43,6 +46,7 @@ providers:
   dashscope:
     enabled: true
     type: "openai_compatible"
+    source: "external-api"
     base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"
     api_key_env: "DASHSCOPE_API_KEY"  # брать из env, не хранить в конфиге
     timeout: 320
