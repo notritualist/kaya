@@ -57,6 +57,7 @@ from services.service_metrics import (
     set_step_llm_metric_id,
     save_llm_artifacts,
 )
+from services.local_place import get_local_datetime_string
 from version import __version__ as agent_version
 
 # Логгер для модуля
@@ -90,14 +91,21 @@ def _render_system_prompt(prompt_text: str) -> str:
         {{knowledge_self}}      →  Базовые сведения об агенте (память о себе)
         {{knowledge_user}}      →  Накопленные сведения о пользователе
         {{knowledge_topic}}     →  Накопленные знания по теме вопроса
+        {{current_datetime}}    →  Текущая локальная дата и время хоста (Debian)
 
     Если данных пока нет, подставляются нейтральные заглушки. Они не должны
     заставлять модель отказываться от ответа на общие вопросы.
+
+    Подстановка идёт через простое замещение строк: если в тексте промпта
+    какого-то плейсхолдера нет (например, у процедурных промптов), то этот
+    текст просто не изменяется — дата/время туда не добавляются.
     """
     replacements = {
         "{{knowledge_self}}": "Сведений о себе пока нет.",
         "{{knowledge_user}}": "Сведений о пользователе пока нет.",
         "{{knowledge_topic}}": "Специальных знаний по этому вопросу пока нет; опираюсь на историю диалога и общие знания.",
+        # Текущую дату и время вычисляем в момент рендера промпта.
+        "{{current_datetime}}": get_local_datetime_string(),
     }
 
     rendered = prompt_text

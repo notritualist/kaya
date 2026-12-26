@@ -53,7 +53,8 @@ kaya/
     │   │   └── response_composer.py     # Генерация финального ответа пользователю
     │   ├── services/       # Общие сервисы
     │   │   ├── service_metrics.py       # Статусы задач/шагов, метрики и артефакты LLM
-    │   │   └── tokens_counter.py        # Подсчёт токенов (HF tokenizer.json + tiktoken)
+    │   │   ├── tokens_counter.py        # Подсчёт токенов (HF tokenizer.json + tiktoken)
+    │   │   └── local_place.py           # Локальные дата/время хоста (Debian) для системного промпта
     │   ├── dialog_services/ # Жизненный цикл диалогов
     │   │   └── dialogue_manager.py      # Таймауты, ротация, темы диалогов
     │   ├── interfaces/     # Пользовательские интерфейсы

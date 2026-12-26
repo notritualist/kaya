@@ -53,7 +53,8 @@ kaya/
     │   │   └── response_composer.py     # Final user response generation
     │   ├── services/       # Shared services
     │   │   ├── service_metrics.py       # Task/step statuses, LLM metrics and artifacts
-    │   │   └── tokens_counter.py        # Token counting (HF tokenizer.json + tiktoken)
+    │   │   ├── tokens_counter.py        # Token counting (HF tokenizer.json + tiktoken)
+    │   │   └── local_place.py           # Local host date/time (Debian) for the system prompt
     │   ├── dialog_services/ # Dialogue lifecycle
     │   │   └── dialogue_manager.py      # Timeouts, rotation, dialogue topics
     │   ├── interfaces/     # User interaction interfaces
