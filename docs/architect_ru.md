@@ -38,9 +38,7 @@ kaya/
     │   │   ├── db_manager.py            # Загрузка конфига Postgres + проверка схемы
     │   │   └── migrations/              # Миграции схемы
     │   │       ├── pg_migration_manager.py  # Применение pending SQL-миграций (ClientCursor)
-    │   │       ├── V001_initial.sql         # Начальная схема, enum-ы, триггеры, сиды
-    │   │       ├── V004_llm_metrics.sql     # Метрики LLM: llm_metrics (ENUM source/finish_reason), сырой raw_response без reasoning_id
-    │   │       └── V005_agent_state.sql     # Состояние агента off/sleep/active: схема state, lifecycle, execution_mode задач, порог сна
+    │   │       └── V001_initial.sql         # Единая базовая миграция: вся схема, enum-ы, триггеры, сиды (состояния агента, метрики LLM, сессии, настройки, промпты, артефакты)
     │   ├── model_service/  # Роутинг LLM + реализации провайдеров
     │   │   ├── model_service.py          # Роутер ModelService (singleton)
     │   │   └── providers/                # Конкретные LLM-провайдеры

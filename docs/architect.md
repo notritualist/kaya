@@ -38,9 +38,7 @@ kaya/
     │   │   ├── db_manager.py            # Load Postgres config + ensure schema ready
     │   │   └── migrations/              # Schema migrations
     │   │       ├── pg_migration_manager.py  # Applies pending SQL migrations (ClientCursor)
-    │   │       ├── V001_initial.sql         # Initial schema, enums, triggers, seeds
-    │   │       ├── V004_llm_metrics.sql     # LLM metrics: llm_metrics (ENUM source/finish_reason), raw raw_response without reasoning_id
-    │   │       └── V005_agent_state.sql     # Agent state off/sleep/active: state schema, lifecycle, task execution_mode, sleep threshold
+    │   │       └── V001_initial.sql         # Single base migration: full schema, enums, triggers, seeds (state machine, LLM metrics, sessions, settings, prompts, artifacts)
     │   ├── model_service/  # LLM routing + provider implementations
     │   │   ├── model_service.py          # ModelService router (singleton)
     │   │   └── providers/                # Concrete LLM providers

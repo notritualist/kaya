@@ -1,7 +1,7 @@
 -- =============================================
 -- Migration: 001_initial.sql
 -- Version: V001
--- Description: Creating the initial PostgreSQL schema, settings, token-budgeted history limit, LLM artifacts with CoT reference and the starting agent prompt.
+-- Description: Single base migration: full PostgreSQL schema, enums, triggers and seeds (agent state off/sleep/active, unified LLM metrics, sessions with sleep_duration, settings, prompts, LLM artifacts).
 -- IMPORTANT! Do not change the creation order. Otherwise, the dependency links of table references via REFERENCES will break!
 -- =============================================
 
@@ -24,6 +24,10 @@ CREATE SCHEMA IF NOT EXISTS common;
 CREATE SCHEMA IF NOT EXISTS public;
 CREATE SCHEMA IF NOT EXISTS dialogues;
 CREATE SCHEMA IF NOT EXISTS settings;
+CREATE SCHEMA IF NOT EXISTS state;
+
+-- Схема для хранения данных состояний агента (жизненный цикл off/sleep/active)
+COMMENT ON SCHEMA state IS 'Схема для хранения данных состояний агента (жизненный цикл off/sleep/active)';
 
 
 -- Блок 2: Пользовательские типы (ENUM) — ДО всех таблиц.
@@ -184,6 +188,85 @@ user_new_dialogue - явный запрос пользователя (Ctrl+N)
 inactivity_timeout - автоматическое закрытие по таймауту
 session_end - завершение вместе с родительской сессией
 system_restart - зависший диалог после рестарта сервера';
+
+
+-- Создание ENUM для источника LLM-запроса (локальный или внешний API)
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'llm_source' AND typnamespace = 'public'::regnamespace) THEN
+        CREATE TYPE public.llm_source AS ENUM (
+            'local-api',     -- локальный llama-server
+            'external-api'   -- внешний облачный LLM API
+        );
+    END IF;
+END $$;
+
+COMMENT ON TYPE public.llm_source IS 'Источник LLM-запроса: local-api — локальный llama-server, external-api — внешний облачный LLM API';
+
+
+-- Создание ENUM для причины завершения генерации LLM
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'llm_finish_reason' AND typnamespace = 'public'::regnamespace) THEN
+        CREATE TYPE public.llm_finish_reason AS ENUM (
+            'stop',                         -- модель остановилась сама
+            'length',                       -- достигнут лимит токенов
+            'tool_calls',                   -- запрос вызова инструментов
+            'content_filter',               -- сработал фильтр контента
+            'function_call',                -- вызов функции (устаревшее)
+            'insufficient_system_resource'  -- не хватило ресурсов сервера
+        );
+    END IF;
+END $$;
+
+COMMENT ON TYPE public.llm_finish_reason IS 'Причина завершения генерации LLM: stop, length, tool_calls, content_filter, function_call, insufficient_system_resource';
+
+
+-- Создание ENUM для макросостояний агента
+--   off   — агент выключен (процесс не запущен);
+--   sleep — активных диалогов нет, система работает и выполняет фоновые задачи;
+--   active — идёт диалог хотя бы с одним пользователем.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'agent_state_type' AND typnamespace = 'public'::regnamespace) THEN
+        CREATE TYPE public.agent_state_type AS ENUM (
+            'off',
+            'sleep',
+            'active'
+        );
+    END IF;
+END $$;
+
+COMMENT ON TYPE public.agent_state_type IS 'Макросостояния агента: off – не запущен, sleep – сон (фоновые задачи), active – ведёт диалог';
+
+
+-- Создание ENUM для причин перехода между состояниями агента
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'lifecycle_change_reason' AND typnamespace = 'public'::regnamespace) THEN
+        CREATE TYPE public.lifecycle_change_reason AS ENUM (
+            'system_start',       -- агент запущен (старт процесса)
+            'system_shutdown',    -- штатное выключение агента (переход в off)
+            'system_restart',     -- восстановление после краша (закрытие повисшей записи)
+            'user_message',       -- поступило сообщение пользователя (переход в active)
+            'inactivity_timeout', -- нет активности диалогов дольше порога (переход в sleep)
+            'manual'              -- ручной/принудительный перевод (на будущее)
+        );
+    END IF;
+END $$;
+
+COMMENT ON TYPE public.lifecycle_change_reason IS 'Причина перехода состояния агента: system_start, system_shutdown, system_restart, user_message, inactivity_timeout, manual';
+
+
+-- Создание ENUM для режима выполнения типа задачи оркестратора
+--   sleep  — фоновая задача, выполняется только в состоянии sleep;
+--   active — интерактивная задача (например ответ пользователю), выполняется только в состоянии active.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'execution_mode' AND typnamespace = 'public'::regnamespace) THEN
+        CREATE TYPE public.execution_mode AS ENUM (
+            'sleep',
+            'active'
+        );
+    END IF;
+END $$;
+
+COMMENT ON TYPE public.execution_mode IS 'Режим выполнения типа задачи оркестратора: sleep – только в сне, active – только в активном диалоге';
 
 
 -- Блок 3: Общие функции
@@ -350,6 +433,7 @@ CREATE TABLE IF NOT EXISTS users.sessions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ,
     closed_at TIMESTAMPTZ,
+    sleep_duration FLOAT,
     agent_version TEXT NOT NULL    
 );
 
@@ -368,8 +452,9 @@ COMMENT ON COLUMN users.sessions.status IS 'Статус сессии: active - 
 COMMENT ON COLUMN users.sessions.reason IS 'Причина завершения сессии: user_exit (отключение пользователя / разрыв сессии), user_command (команда exit/выход), system_restart 
 (зависшая сессия при перезапуске), loop_error (ошибка в цикле диалога), critical_error (критическая ошибка), unknown (неизвестно)';
 COMMENT ON COLUMN users.sessions.created_at IS 'Дата и время начала сессии (создания записи)';
-COMMENT ON COLUMN users.sessions.updated_at IS 'Метка времени последнего сообщения в диалоге (обновляется при каждом новом сообщении)';
+COMMENT ON COLUMN users.sessions.updated_at IS 'Метка времени последнего сообщения в диалоге (обновляется явно SessionManager.update_activity() при каждом новом сообщении)';
 COMMENT ON COLUMN users.sessions.closed_at IS 'Дата и время завершения сессии (устанавливается при переходе в статус completed)';
+COMMENT ON COLUMN users.sessions.sleep_duration IS 'Длительность простоя актора между предыдущей и текущей сессией в формате «минуты.секунды» (mm.ss): целая часть — минуты, две цифры после точки — секунды (например, 3.16 = 3 мин 16 с, 1445.34 = 1445 мин 34 с). NULL, если предыдущей сессии не было.';
 COMMENT ON COLUMN users.sessions.agent_version IS 'Версия агента глобально из pyproject.toml, на момент создания сессии';
 
 -- Индексы для оптимизации запросов
@@ -383,12 +468,14 @@ CREATE INDEX IF NOT EXISTS idx_users_closed_at ON users.sessions (closed_at);
 -- Индекс для поиска активных сессий с сортировкой по последнему использованию
 CREATE INDEX IF NOT EXISTS idx_users_active_updated_at ON users.sessions (status, updated_at DESC) WHERE status = 'active';
 
--- Подключение триггера updatet_at
-DROP TRIGGER IF EXISTS trg_sessions_update_updated_at ON users.sessions;
-CREATE TRIGGER trg_sessions_update_updated_at
-    BEFORE UPDATE ON users.sessions
-    FOR EACH ROW
-    EXECUTE FUNCTION common.update_updated_at_column();
+-- Индекс для быстрого поиска по длительности простоя сессий
+CREATE INDEX IF NOT EXISTS idx_users_sleep_duration ON users.sessions (sleep_duration)
+WHERE sleep_duration IS NOT NULL;
+
+-- ВАЖНО: триггер автообновления updated_at на users.sessions НЕ создаётся.
+-- updated_at — это метка времени последнего сообщения; она обновляется только
+-- явно в коде (SessionManager.update_activity()) при каждом новом сообщении,
+-- чтобы не совпадать с closed_at при закрытии сессии.
 
 
 -- 4.5 Таблица типов задач оркестратора
@@ -396,6 +483,7 @@ CREATE TABLE IF NOT EXISTS orchestrator.task_types (
     id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
     type_name VARCHAR(50) NOT NULL UNIQUE,
     description TEXT NOT NULL,
+    execution_mode public.execution_mode NOT NULL DEFAULT 'active',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -406,6 +494,7 @@ COMMENT ON TABLE orchestrator.task_types IS 'Справочник типов з�
 COMMENT ON COLUMN orchestrator.task_types.type_name IS 'Системное имя типа задачи (например: user_answer). Уникальное. Макс. 50 символов.';
 COMMENT ON COLUMN orchestrator.task_types.description IS 'Человекочитаемое описание типа задачи.';
 COMMENT ON COLUMN orchestrator.task_types.created_at IS 'Дата и время создания записи в локальном времени.';
+COMMENT ON COLUMN orchestrator.task_types.execution_mode IS 'Режим выполнения типа задачи: sleep – только в состоянии сна (фон), active – только в активном диалоге (ответ пользователю)';
 
 -- Индексы для оптимизации запросов
 CREATE INDEX IF NOT EXISTS idx_task_types_type_description ON orchestrator.task_types (description);
@@ -418,6 +507,16 @@ VALUES
     ('user_answer_vectorize',       'Векторизация ответа пользователю'),
     ('prompts_vectorize', 'Векторизация промптов')
 ON CONFLICT (type_name) DO NOTHING;
+
+-- Стартовый маппинг режимов выполнения уже существующих типов задач:
+-- ответ пользователю — интерактивный (active), векторизации — фоновые (sleep).
+UPDATE orchestrator.task_types
+SET execution_mode = 'sleep'::public.execution_mode
+WHERE type_name IN ('user_question_vectorize', 'user_answer_vectorize', 'prompts_vectorize');
+
+UPDATE orchestrator.task_types
+SET execution_mode = 'active'::public.execution_mode
+WHERE type_name = 'user_answer_generation';
 
 
 -- 4.6 Таблица типов шагов оркестратора
@@ -906,8 +1005,8 @@ CREATE TRIGGER trg_prompts_update_updated_at
     EXECUTE FUNCTION common.update_updated_at_column();
 
 
--- 4.12 Таблица метрик внутренних LLM запросов
-CREATE TABLE IF NOT EXISTS metrics.llm_internal (
+-- 4.12 Таблица метрик LLM-запросов (локальные и внешние API)
+CREATE TABLE IF NOT EXISTS metrics.llm_metrics (
     id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
     host TEXT,
     orchestrator_step_id UUID REFERENCES orchestrator.orchestrator_steps(id) ON DELETE RESTRICT,
@@ -930,47 +1029,66 @@ CREATE TABLE IF NOT EXISTS metrics.llm_internal (
     error_status BOOLEAN NOT NULL DEFAULT false,
     error_message TEXT,
     error_time TIMESTAMPTZ,
+    -- Поля для разделения локальных и внешних LLM-запросов:
+    source public.llm_source NOT NULL DEFAULT 'local-api', -- источник запроса (ENUM llm_source)
+    provider TEXT,                                         -- имя провайдера из model_routing.yaml
+    finish_reason public.llm_finish_reason,                -- причина завершения генерации (ENUM llm_finish_reason)
+    external_request_id TEXT,                              -- id запроса, который вернул LLM-сервер/API
+    usage_extra JSONB,                                     -- доп. поля ответа, не разложенные по колонкам
     agent_version TEXT NOT NULL,
     timestamp TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Подробные комментарии к таблице
-COMMENT ON TABLE metrics.llm_internal IS 'Таблица метрик внутренних LLM запросов. Содержит технические параметры генерации.';
+COMMENT ON TABLE metrics.llm_metrics IS 'Таблица метрик LLM-запросов (локальные и внешние API). Содержит технические параметры генерации, провайдера и расход токенов.';
 
 -- Комментарии к колонкам
-COMMENT ON COLUMN metrics.llm_internal.id IS 'Уникальный идентификатор операции LLM.';
-COMMENT ON COLUMN metrics.llm_internal.orchestrator_step_id IS 'Внешний ключ на шаг оркестратора. Ссылка на процесс, инициировавший LLM запрос.';
-COMMENT ON COLUMN metrics.llm_internal.orchestrator_step_name IS 'Описание типа шага оркестратора (из orchestrator.step_types.step_name).';
-COMMENT ON COLUMN metrics.llm_internal.prompt_id IS 'Внешний ключ на использованный промпт.';
-COMMENT ON COLUMN metrics.llm_internal.param IS 'Параметры генерации в формате JSON (temperature, top_p, top_k, max_tokens и др)';
-COMMENT ON COLUMN metrics.llm_internal.model IS 'Название примененной модели';
-COMMENT ON COLUMN metrics.llm_internal.cache_n IS 'Сколько токенов из запроса (промпта) было взято из кэша. 0 - кэш не использовался';
-COMMENT ON COLUMN metrics.llm_internal.prompt_tokens IS 'Количество токенов в промпте (входные данные)';
-COMMENT ON COLUMN metrics.llm_internal.completion_tokens IS 'Количество токенов, сгенерированных моделью в ответе';
-COMMENT ON COLUMN metrics.llm_internal.total_tokens IS 'Общее количество токенов, обработанных за этот запрос';
-COMMENT ON COLUMN metrics.llm_internal.host_nctx IS 'Размер контекста (n_ctx), настроенный на хосте для модели';
-COMMENT ON COLUMN metrics.llm_internal.prompt_ms IS 'Время в миллисекундах на обработку промпта';
-COMMENT ON COLUMN metrics.llm_internal.prompt_per_token_ms IS 'Среднее время обработки одного токена промпта в миллисекундах';
-COMMENT ON COLUMN metrics.llm_internal.prompt_per_second IS 'Средняя скорость обработки токенов промпта в секунду';
-COMMENT ON COLUMN metrics.llm_internal.predicted_per_second IS 'Средняя скорость генерации токенов ответа в секунду';
-COMMENT ON COLUMN metrics.llm_internal.resp_time IS 'Общее время генерации ответа в секундах';
-COMMENT ON COLUMN metrics.llm_internal.net_latency IS 'Задержка сети при выполнении запроса (секунды)';
-COMMENT ON COLUMN metrics.llm_internal.full_time IS 'Общее время выполнения запроса от клиента до сервера (секунды)';
-COMMENT ON COLUMN metrics.llm_internal.error_status IS 'Флаг наличия ошибок при генерации';
-COMMENT ON COLUMN metrics.llm_internal.error_message IS 'Текстовое описание ошибки генерации';
-COMMENT ON COLUMN metrics.llm_internal.error_time IS 'Метка времени фиксации ошибки';
-COMMENT ON COLUMN metrics.llm_internal.agent_version IS 'Версия агента глобально из pyproject.toml, на момент создания/обновления записи';
-COMMENT ON COLUMN metrics.llm_internal.timestamp IS 'Метка времени создания записи метрики';
+COMMENT ON COLUMN metrics.llm_metrics.id IS 'Уникальный идентификатор операции LLM.';
+COMMENT ON COLUMN metrics.llm_metrics.host IS 'Хост, с которого выполнен запрос (имя машины агента).';
+COMMENT ON COLUMN metrics.llm_metrics.orchestrator_step_id IS 'Внешний ключ на шаг оркестратора. Ссылка на процесс, инициировавший LLM запрос.';
+COMMENT ON COLUMN metrics.llm_metrics.orchestrator_step_name IS 'Описание типа шага оркестратора (из orchestrator.step_types.step_name).';
+COMMENT ON COLUMN metrics.llm_metrics.prompt_id IS 'Внешний ключ на использованный промпт.';
+COMMENT ON COLUMN metrics.llm_metrics.param IS 'Параметры генерации в формате JSON (temperature, top_p, top_k, max_tokens и др)';
+COMMENT ON COLUMN metrics.llm_metrics.model IS 'Фактическое имя использованной модели (для local-api — имя файла gguf, для external-api — имя модели API).';
+COMMENT ON COLUMN metrics.llm_metrics.cache_n IS 'Сколько токенов промпта взято из кэша: для local-api — KV-кэш llama-server, для external-api — cached_tokens из usage (если API его вернул).';
+COMMENT ON COLUMN metrics.llm_metrics.prompt_tokens IS 'Количество токенов в промпте (входные данные)';
+COMMENT ON COLUMN metrics.llm_metrics.completion_tokens IS 'Количество токенов, сгенерированных моделью в ответе';
+COMMENT ON COLUMN metrics.llm_metrics.total_tokens IS 'Общее количество токенов, обработанных за этот запрос';
+COMMENT ON COLUMN metrics.llm_metrics.host_nctx IS 'Размер контекста (n_ctx) модели: для local-api — из конфига провайдера, для external-api — из конфига модели, если известен.';
+COMMENT ON COLUMN metrics.llm_metrics.prompt_ms IS 'Время в миллисекундах на обработку промпта (только local-api; для external-api — NULL)';
+COMMENT ON COLUMN metrics.llm_metrics.prompt_per_token_ms IS 'Среднее время обработки одного токена промпта в миллисекундах (только local-api)';
+COMMENT ON COLUMN metrics.llm_metrics.prompt_per_second IS 'Средняя скорость обработки токенов промпта в секунду (только local-api)';
+COMMENT ON COLUMN metrics.llm_metrics.predicted_per_second IS 'Средняя скорость декодирования токенов ответа (т/с). Только local-api; для external-api — NULL (внешний API не отдаёт скорость декодирования).';
+COMMENT ON COLUMN metrics.llm_metrics.resp_time IS 'Общее время генерации ответа в секундах';
+COMMENT ON COLUMN metrics.llm_metrics.net_latency IS 'Задержка сети при выполнении запроса (секунды)';
+COMMENT ON COLUMN metrics.llm_metrics.full_time IS 'Общее время выполнения запроса от клиента до сервера (секунды)';
+COMMENT ON COLUMN metrics.llm_metrics.error_status IS 'Флаг наличия ошибок при генерации';
+COMMENT ON COLUMN metrics.llm_metrics.error_message IS 'Текстовое описание ошибки генерации';
+COMMENT ON COLUMN metrics.llm_metrics.error_time IS 'Метка времени фиксации ошибки';
+COMMENT ON COLUMN metrics.llm_metrics.source IS 'Источник LLM-запроса (ENUM public.llm_source): local-api — локальный llama-server, external-api — внешний облачный LLM API.';
+COMMENT ON COLUMN metrics.llm_metrics.provider IS 'Имя провайдера из model_routing.yaml (local_llama, dashscope, deepseek, grok и т.п.).';
+COMMENT ON COLUMN metrics.llm_metrics.finish_reason IS 'Причина завершения генерации от API (ENUM public.llm_finish_reason).';
+COMMENT ON COLUMN metrics.llm_metrics.external_request_id IS 'Идентификатор запроса, который вернул LLM-сервер/API (поле id в ответе). Заполняется для local-api и external-api.';
+COMMENT ON COLUMN metrics.llm_metrics.usage_extra IS 'Дополнительные поля ответа, не разложенные по колонкам: timings (local-api), prompt_tokens_details/completion_tokens_details/system_fingerprint (external-api).';
+COMMENT ON COLUMN metrics.llm_metrics.agent_version IS 'Версия агента глобально из pyproject.toml, на момент создания/обновления записи';
+COMMENT ON COLUMN metrics.llm_metrics.timestamp IS 'Метка времени создания записи метрики';
 
 -- Индексы для оптимизации запросов
-CREATE INDEX IF NOT EXISTS idx_llm_internal_orchestrator_step ON metrics.llm_internal (orchestrator_step_id);
-CREATE INDEX IF NOT EXISTS idx_llm_internal_prompt_id ON metrics.llm_internal (prompt_id);
-CREATE INDEX IF NOT EXISTS idx_llm_internal_model ON metrics.llm_internal (model);
-CREATE INDEX IF NOT EXISTS idx_llm_internal_host ON metrics.llm_internal (host);
-CREATE INDEX IF NOT EXISTS idx_llm_internal_predicted_per_second ON metrics.llm_internal (predicted_per_second);
-CREATE INDEX IF NOT EXISTS idx_llm_internal_error_status ON metrics.llm_internal (error_status);
-CREATE INDEX IF NOT EXISTS idx_llm_internal_agent_version ON metrics.llm_internal (agent_version);
-CREATE INDEX IF NOT EXISTS idx_llm_internal_timestamp ON metrics.llm_internal (timestamp);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_orchestrator_step ON metrics.llm_metrics (orchestrator_step_id);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_prompt_id ON metrics.llm_metrics (prompt_id);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_model ON metrics.llm_metrics (model);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_host ON metrics.llm_metrics (host);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_predicted_per_second ON metrics.llm_metrics (predicted_per_second);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_error_status ON metrics.llm_metrics (error_status);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_agent_version ON metrics.llm_metrics (agent_version);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_timestamp ON metrics.llm_metrics (timestamp);
+
+-- Индексы для фильтрации метрик по источнику, провайдеру, модели и расходу токенов
+-- (например: "сколько токенов потрачено на внешнем API модели qwen3.8-27b").
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_source ON metrics.llm_metrics (source);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_provider ON metrics.llm_metrics (provider);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_total_tokens ON metrics.llm_metrics (total_tokens);
+CREATE INDEX IF NOT EXISTS idx_llm_metrics_source_provider_model ON metrics.llm_metrics (source, provider, model);
 
 
 -- Триггер для автоматического заполнения orchestrator_step_name
@@ -991,9 +1109,9 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Удаляем и создаём триггер
-DROP TRIGGER IF EXISTS trg_llm_populate_step_name ON metrics.llm_internal;
+DROP TRIGGER IF EXISTS trg_llm_populate_step_name ON metrics.llm_metrics;
 CREATE TRIGGER trg_llm_populate_step_name
-BEFORE INSERT OR UPDATE ON metrics.llm_internal
+BEFORE INSERT OR UPDATE ON metrics.llm_metrics
 FOR EACH ROW
 EXECUTE FUNCTION metrics.populate_llm_step_name();
 
@@ -1008,7 +1126,7 @@ BEGIN
         ALTER TABLE orchestrator.orchestrator_steps
             ADD CONSTRAINT fk_steps_llm_metric
             FOREIGN KEY (llm_metric_id)
-            REFERENCES metrics.llm_internal(id)
+            REFERENCES metrics.llm_metrics(id)
             ON DELETE SET NULL;
     END IF;
 END $$;
@@ -1168,17 +1286,15 @@ COMMENT ON COLUMN settings.dialogues.updated_at IS 'Дата и время по�
 CREATE INDEX IF NOT EXISTS idx_settings_dialogues_param_name ON settings.dialogues (param_name);
 CREATE INDEX IF NOT EXISTS idx_settings_dialogues_updated_at ON settings.dialogues (updated_at);
 
--- 5.3 Длительность простоя между сессиями актора (в секундах)
-ALTER TABLE users.sessions ADD COLUMN IF NOT EXISTS sleep_duration FLOAT;
-
-COMMENT ON COLUMN users.sessions.sleep_duration IS 'Длительность простоя актора в секундах между завершением предыдущей сессии и началом текущей. NULL, если предыдущей сессии не было.';
-
-CREATE INDEX IF NOT EXISTS idx_users_sleep_duration ON users.sessions (sleep_duration)
-WHERE sleep_duration IS NOT NULL;
-
--- 5.4 Значения настроек по умолчанию
+-- 5.3 Значения настроек по умолчанию
 INSERT INTO settings.state (param_name, value_float, description) VALUES
 ('orchestrator_pulse_seconds', 1.0, 'Интервал пульса оркестратора в секундах (частота опроса очереди задач)')
+ON CONFLICT (param_name) DO NOTHING;
+
+-- Минуты неактивности всех диалогов, после которых агент переходит в sleep.
+-- Читается модулем state_services.agent_state.get_sleep_after_minutes().
+INSERT INTO settings.state (param_name, value_float, description) VALUES
+('sleep_after_inactive_minutes', 15.0, 'Минуты неактивности всех диалогов, после которых агент переходит в sleep')
 ON CONFLICT (param_name) DO NOTHING;
 
 INSERT INTO settings.dialogues (param_name, value_float, description) VALUES
@@ -1191,7 +1307,15 @@ INSERT INTO settings.dialogues (param_name, value_int, description) VALUES
 ('history_token_limit', 40000, 'Максимальный бюджет токенов на историю диалога')
 ON CONFLICT (param_name) DO NOTHING;
 
--- 5.5 Триггеры автообновления updated_at для таблиц настроек
+-- Максимальное время ожидания ответа агента в интерфейсе (секунды).
+-- Должно быть больше таймаута локальных LLM-провайдеров
+-- (configs/model_routing.yaml, providers.local_llama.timeout = 900),
+-- иначе интерфейс перестаёт ждать ответ раньше, чем модель его вернёт.
+INSERT INTO settings.dialogues (param_name, value_float, description) VALUES
+('response_wait_timeout_seconds', 1200.0, 'Максимальное время ожидания ответа агента в интерфейсе (секунды)')
+ON CONFLICT (param_name) DO NOTHING;
+
+-- 5.4 Триггеры автообновления updated_at для таблиц настроек
 DROP TRIGGER IF EXISTS trg_settings_state_update ON settings.state;
 CREATE TRIGGER trg_settings_state_update
     BEFORE UPDATE ON settings.state
@@ -1204,27 +1328,75 @@ CREATE TRIGGER trg_settings_dialogues_update
     FOR EACH ROW
     EXECUTE FUNCTION common.update_updated_at_column();
 
--- 5.6 Таблица артефактов LLM (полные промпты и ответы)
+-- 5.5 Таблица артефактов LLM (полные промпты и ответы)
 CREATE TABLE IF NOT EXISTS metrics.llm_artifacts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    llm_metric_id UUID NOT NULL REFERENCES metrics.llm_internal(id) ON DELETE CASCADE,
+    llm_metric_id UUID NOT NULL REFERENCES metrics.llm_metrics(id) ON DELETE CASCADE,
     orchestrator_step_id UUID REFERENCES orchestrator.orchestrator_steps(id) ON DELETE SET NULL,
     messages_json JSONB NOT NULL,
     raw_response TEXT,
-    -- Ссылка на Chain-of-Thought в orchestrator.reasonings.
-    -- NULL, если модель не вернула рассуждения.
-    reasoning_id UUID REFERENCES orchestrator.reasonings(id) ON DELETE SET NULL,
     final_params JSONB,
     agent_version TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-COMMENT ON TABLE metrics.llm_artifacts IS 'Полные текстовые артефакты LLM-запросов: массив messages, сырой ответ, ссылка на CoT и финальные параметры.';
+COMMENT ON TABLE metrics.llm_artifacts IS 'Полные текстовые артефакты LLM-запросов: массив messages, полный сырой ответ сервера/API и финальные параметры.';
 COMMENT ON COLUMN metrics.llm_artifacts.messages_json IS 'Полный массив messages [{role, content}, ...] ушедший в LLM.';
-COMMENT ON COLUMN metrics.llm_artifacts.raw_response IS 'Сырой текстовый ответ модели (content).';
-COMMENT ON COLUMN metrics.llm_artifacts.reasoning_id IS 'Ссылка на цепочку рассуждений (CoT) в orchestrator.reasonings. NULL, если рассуждений не было.';
+COMMENT ON COLUMN metrics.llm_artifacts.raw_response IS 'Полный сырой ответ LLM-сервера/API в JSON (включая content, reasoning_content, usage, id, timings).';
 COMMENT ON COLUMN metrics.llm_artifacts.final_params IS 'Фактически использованные параметры генерации.';
 
 CREATE INDEX IF NOT EXISTS idx_llm_artifacts_metric ON metrics.llm_artifacts (llm_metric_id);
-CREATE INDEX IF NOT EXISTS idx_llm_artifacts_reasoning ON metrics.llm_artifacts (reasoning_id);
 CREATE INDEX IF NOT EXISTS idx_llm_artifacts_created ON metrics.llm_artifacts (created_at DESC);
+
+
+-- =============================================
+-- Блок 6: Жизненный цикл агента (off/sleep/active)
+-- =============================================
+-- Текущее состояние агента = единственная запись с ended_at IS NULL
+-- (это гарантирует частичный уникальный индекс lifecycle_active_global).
+-- Если открытой записи нет — агент выключен (состояние off неявное).
+CREATE TABLE IF NOT EXISTS state.agent_lifecycle (
+    id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+    actor_id UUID REFERENCES users.actors(id) ON DELETE SET NULL,
+    state_type public.agent_state_type NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at TIMESTAMPTZ,
+    reason_change public.lifecycle_change_reason NOT NULL,
+    agent_version TEXT NOT NULL DEFAULT 'unknown',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE state.agent_lifecycle IS 'История состояний агента off/sleep/active. Текущее состояние — запись с ended_at IS NULL.';
+COMMENT ON COLUMN state.agent_lifecycle.id IS 'Уникальный идентификатор записи жизненного цикла (UUID)';
+COMMENT ON COLUMN state.agent_lifecycle.actor_id IS 'Пользователь, чьё действие вызвало переход (заполняется для reason_change=user_message; NULL для системных переходов)';
+COMMENT ON COLUMN state.agent_lifecycle.state_type IS 'Состояние агента: off – не запущен, sleep – фоновая работа, active – диалог';
+COMMENT ON COLUMN state.agent_lifecycle.started_at IS 'Время начала состояния';
+COMMENT ON COLUMN state.agent_lifecycle.ended_at IS 'Время окончания состояния (NULL – состояние является текущим)';
+COMMENT ON COLUMN state.agent_lifecycle.reason_change IS 'Причина перехода в данное состояние (ENUM lifecycle_change_reason)';
+COMMENT ON COLUMN state.agent_lifecycle.agent_version IS 'Версия агента глобально из pyproject.toml, на момент создания записи';
+COMMENT ON COLUMN state.agent_lifecycle.created_at IS 'Дата и время создания записи';
+COMMENT ON COLUMN state.agent_lifecycle.updated_at IS 'Дата и время последнего обновления записи (триггер)';
+
+-- Гарантия единственной открытой записи lifecycle (единственного текущего состояния глобально).
+CREATE UNIQUE INDEX IF NOT EXISTS lifecycle_active_global
+    ON state.agent_lifecycle ((true))
+    WHERE ended_at IS NULL;
+COMMENT ON INDEX state.lifecycle_active_global IS 'Гарантирует единственную активную (текущую) запись lifecycle глобально (ended_at IS NULL)';
+
+-- Индексы для выборок истории и трассировки:
+CREATE INDEX IF NOT EXISTS idx_lifecycle_actor ON state.agent_lifecycle (actor_id);
+CREATE INDEX IF NOT EXISTS idx_lifecycle_state_type ON state.agent_lifecycle (state_type);
+CREATE INDEX IF NOT EXISTS idx_lifecycle_reason ON state.agent_lifecycle (reason_change);
+CREATE INDEX IF NOT EXISTS idx_lifecycle_started ON state.agent_lifecycle (started_at DESC);
+COMMENT ON INDEX state.idx_lifecycle_actor IS 'Поиск переходов, инициированных конкретным пользователем';
+COMMENT ON INDEX state.idx_lifecycle_state_type IS 'Поиск/аналитика по типу состояния';
+COMMENT ON INDEX state.idx_lifecycle_reason IS 'Поиск/аналитика по причине перехода';
+COMMENT ON INDEX state.idx_lifecycle_started IS 'История состояний по времени начала (по убыванию)';
+
+-- Триггер автообновления updated_at при изменении записи (например, при закрытии состояния).
+DROP TRIGGER IF EXISTS trigger_agent_lifecycle_updated_at ON state.agent_lifecycle;
+CREATE TRIGGER trigger_agent_lifecycle_updated_at
+    BEFORE UPDATE ON state.agent_lifecycle
+    FOR EACH ROW
+    EXECUTE FUNCTION common.update_updated_at_column();
