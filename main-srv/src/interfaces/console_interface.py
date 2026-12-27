@@ -52,7 +52,8 @@ def _print_welcome(agent_version: str, console_user_id: str, actor_type: str):
     print(f"\n{'='*85}")
     print(f"🤖  Agent (version {agent_version})")
     print(f"👤  Mode: {actor_type} (access level) | User: {console_user_id}")
-    print(f"💡  Enter = send, Alt+Enter = new line, exit/выход or Ctrl+D to quit")
+    print(f"💡  Enter = send, Alt+Enter = new line, Ctrl+N = new dialogue (new topic)")
+    print(f"💡  exit/выход or Ctrl+D to quit")
     print(f"{'='*85}\n")
 
 
