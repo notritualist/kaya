@@ -32,14 +32,15 @@ kaya/
     │   ├── qwen3_8/        # tokenizer.json для API-модели Qwen3.8 (bf16)
     │   └── qwen4/          # tiktoken ranks-файл для API-модели Qwen4
     ├── src/                # Исходный код агента (корень импортов)
-    │   ├── main.py         # Точка входа: логи + проверка схемы Postgres + закрытие зависших сессий + оркестратор + консоль
+    │   ├── main.py         # Точка входа: логи + проверка схемы Postgres + закрытие зависших сессий + инициализация состояния + оркестратор + консоль
     │   ├── version.py      # Версия агента из pyproject.toml
     │   ├── db_manager/     # Хранилище агента (PostgreSQL, psycopg 3)
     │   │   ├── db_manager.py            # Загрузка конфига Postgres + проверка схемы
     │   │   └── migrations/              # Миграции схемы
     │   │       ├── pg_migration_manager.py  # Применение pending SQL-миграций (ClientCursor)
     │   │       ├── V001_initial.sql         # Начальная схема, enum-ы, триггеры, сиды
-    │   │       └── V004_llm_metrics.sql     # Метрики LLM: llm_metrics (ENUM source/finish_reason), сырой raw_response без reasoning_id
+    │   │       ├── V004_llm_metrics.sql     # Метрики LLM: llm_metrics (ENUM source/finish_reason), сырой raw_response без reasoning_id
+    │   │       └── V005_agent_state.sql     # Состояние агента off/sleep/active: схема state, lifecycle, execution_mode задач, порог сна
     │   ├── model_service/  # Роутинг LLM + реализации провайдеров
     │   │   ├── model_service.py          # Роутер ModelService (singleton)
     │   │   └── providers/                # Конкретные LLM-провайдеры
@@ -47,7 +48,7 @@ kaya/
     │   │       ├── local_llama.py        # Локальный провайдер llama-server (HTTP)
     │   │       └── external_dashscope.py # Провайдер DashScope (OpenAI-совместимый, внешний API)
     │   ├── orchestrator/   # Оркестратор задач (фоновый цикл)
-    │   │   ├── orchestrator.py          # Фоновый цикл: извлечение и диспетчеризация задач
+    │   │   ├── orchestrator.py          # Фоновый цикл: переходы состояния, выбор задач по режиму, диспетчеризация
     │   │   ├── orchestrator_entry.py    # Точка входа создания задач
     │   │   ├── context_builder.py       # Сборка контекста по token-бюджету
     │   │   └── response_composer.py     # Генерация финального ответа пользователю
@@ -58,7 +59,9 @@ kaya/
     │   ├── dialog_services/ # Жизненный цикл диалогов
     │   │   └── dialogue_manager.py      # Таймауты, ротация, темы диалогов
     │   ├── interfaces/     # Пользовательские интерфейсы
-    │   │   └── console_interface.py     # Консоль (prompt_toolkit, горячие клавиши)
-    │   └── session_services/ # Сессии и сообщения пользователя
-    │       └── session_manager.py       # Привязка акторов, сессии, ожидание ответа агента
+    │   │   └── console_interface.py     # Консоль (prompt_toolkit, горячие клавиши, заглушка ожидания фоновой задачи)
+    │   ├── session_services/ # Сессии и сообщения пользователя
+    │   │   └── session_manager.py       # Привязка акторов, сессии, ожидание ответа агента
+    │   └── state_services/ # Глобальное состояние агента (off/sleep/active)
+    │       └── agent_state.py           # Жизненный цикл состояния, порог сна, трассировка пользователя
     └── llama.cpp/          # Git-сабмодуль llama.cpp (v1.2.0), локальный инференс LLM

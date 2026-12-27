@@ -6,12 +6,17 @@ Background loop of the AGI task orchestrator.
 Responsibilities:
 - Runs as a daemon thread started from main.py.
 - Polls orchestrator.orchestrator_tasks with FOR UPDATE SKIP LOCKED.
-- Executes one generation task at a time (single LLM slot via _composer_busy).
+- Executes one task at a time (single slot via _task_busy): a running task is
+  always finished first before the agent state is switched.
+- Switches the global agent state (sleep <-> active) based on dialogue activity
+  and pending active tasks: sleep when no dialogs are active, active when a
+  user message arrives.
+- Picks only tasks whose type execution_mode matches the current agent state.
 - Skips tasks whose parent_task_id is not completed yet.
 - Dispatches user_answer_generation tasks to response_composer.
 - Closes timed-out dialogues on every pulse via check_dialogue_timeouts.
 - Marks pending/running tasks and steps as failed on startup.
-- Reads the pulse interval from settings.state.
+- Reads the pulse interval and sleep inactivity threshold from settings.state.
 
 Architecture:
 - Tasks are created only through orchestrator.orchestrator_entry.
@@ -33,6 +38,14 @@ from psycopg.rows import dict_row
 from db_manager.db_manager import load_postgres_config
 from services.service_metrics import mark_task_running, complete_task_error
 from dialog_services.dialogue_manager import check_dialogue_timeouts
+from state_services.agent_state import (
+    get_current_state,
+    enter_state,
+    get_sleep_after_minutes,
+    has_recent_activity,
+    has_pending_active_task,
+    get_actor_of_pending_active_task,
+)
 
 # Логгер для модуля
 logger = logging.getLogger(__name__)
@@ -48,9 +61,11 @@ _running: bool = False
 # ФЛАГ ЗАНЯТОСТИ ДЛЯ КОНТРОЛЯ ПАРАЛЛЕЛИЗМА
 # =============================================================================
 
-# Разрешаем только одну одновременную генерацию ответа (чтобы не перегружать LLM)
-_composer_busy: bool = False
-_composer_lock: threading.Lock = threading.Lock()
+# Одиночный слот исполнения: одновременно выполняется не более одной задачи
+# оркестратора (любого типа). Это даёт гарантию «доделать текущую задачу перед
+# сменой состояния» и не перегружает LLM.
+_task_busy: bool = False
+_task_lock: threading.Lock = threading.Lock()
 
 
 def _cleanup_dangling_records(db_config: dict):
@@ -99,33 +114,38 @@ def _cleanup_dangling_records(db_config: dict):
             if steps_count > 0:
                 logger.warning("Cleared %d dangling steps on startup", steps_count)
 
-def _get_pending_task(db_config: dict, task_type_name: str):
+def _get_pending_task(db_config: dict, execution_mode: str):
     """
-    Извлекает следующую ожидающую задачу указанного типа из БД.
+    Извлекает следующую ожидающую задачу, допустимую в текущем состоянии.
+
+    Берёт задачу, у которой тип имеет execution_mode, совпадающий с
+    текущим состоянием агента ('sleep' или 'active'). Задачи выбираются
+    по приоритету (выше — раньше) и времени создания (раньше — раньше).
     Пропускает задачи, у которых parent_task_id не завершён.
     Использует FOR UPDATE SKIP LOCKED для защиты от дублирования при многопоточности.
-    
+
     Args:
         db_config (dict): параметры подключения к PostgreSQL
-        task_type_name (str): имя типа задачи (например, 'user_answer_generation')
-        
+        execution_mode (str): режим выполнения ('sleep' или 'active')
+
     Returns:
-        dict | None: словарь с полями 'id' и 'input_data', или None
+        dict | None: словарь с полями 'id', 'input_data', 'parent_task_id',
+                     'task_type', или None
     """
     with psycopg.connect(**db_config) as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("""
-                SELECT t.id, t.input_data, t.parent_task_id
+                SELECT t.id, t.input_data, t.parent_task_id, tt.type_name
                 FROM orchestrator.orchestrator_tasks t
                 JOIN orchestrator.task_types tt ON t.task_type_id = tt.id
                 WHERE t.status = 'pending'::task_status
-                  AND tt.type_name = %s
+                  AND tt.execution_mode = %s::public.execution_mode
                 ORDER BY t.priority DESC, t.created_at ASC
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
-            """, (task_type_name,))
+            """, (execution_mode,))
             task = cur.fetchone()
-            
+
             if not task:
                 return None
 
@@ -142,7 +162,7 @@ def _get_pending_task(db_config: dict, task_type_name: str):
                     SELECT status FROM orchestrator.orchestrator_tasks WHERE id = %s
                 """, (parent_id_str,))
                 parent_row = cur.fetchone()
-                
+
                 # Если родитель не завершён — пропускаем задачу в этом пульсе
                 if not parent_row or parent_row['status'] != 'completed':
                     logger.debug(
@@ -152,11 +172,12 @@ def _get_pending_task(db_config: dict, task_type_name: str):
                     # Снимаем блокировку, возвращая задачу в очередь
                     conn.rollback()
                     return None
-            
+
             return {
                 "id": task_id,
                 "input_data": task["input_data"],
                 "parent_task_id": parent_id_str,
+                "task_type": str(task["type_name"]),
             }
 
 def _handle_answer_generation(task_id: str, input_data: dict) -> None:
@@ -170,7 +191,7 @@ def _handle_answer_generation(task_id: str, input_data: dict) -> None:
     3. При ошибке — завершает задачу как failed.
     4. Всегда сбрасывает флаг занятости в finally.
     """
-    global _composer_busy
+    global _task_busy
     try:
         from orchestrator.response_composer import compose_final_response
         compose_final_response(task_id=task_id, input_data=input_data)
@@ -182,22 +203,9 @@ def _handle_answer_generation(task_id: str, input_data: dict) -> None:
             error_message=str(exc)
         )
     finally:
-        with _composer_lock:
-            _composer_busy = False
+        with _task_lock:
+            _task_busy = False
 
-
-def _get_task_type_name(db_config: dict, task_id: str) -> str:
-    """Возвращает type_name задачи по её ID."""
-    with psycopg.connect(**db_config) as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT tt.type_name
-                FROM orchestrator.orchestrator_tasks t
-                JOIN orchestrator.task_types tt ON t.task_type_id = tt.id
-                WHERE t.id = %s
-            """, (task_id,))
-            row = cur.fetchone()
-            return row[0] if row else "unknown"
  
 def load_pulse_seconds(db_config: dict) -> int:
     """Загружает orchestrator_pulse_seconds из settings.state"""
@@ -221,66 +229,102 @@ def _orchestrator_loop():
 
     На каждом пульсе:
     1. Закрывает диалоги, у которых истёк таймаут неактивности.
-    2. Если слот генерации свободен — извлекает задачу user_answer_generation
-       (по приоритету и времени создания).
-    3. Проверяет зависимость parent_task_id (родитель должен быть completed).
-    4. Помечает задачу running и запускает обработчик в отдельном потоке.
+    2. Если слот исполнения свободен — корректирует глобальное состояние:
+       - sleep/off -> active, если есть ожидающая active-задача (пришло
+         сообщение пользователя); фиксируется пользователь-инициатор;
+       - active -> sleep, если нет активных диалогов с недавней активностью.
+    3. Если слот свободен — извлекает задачу, допустимую в текущем состоянии
+       (execution_mode совпадает с состоянием), по приоритету и времени создания.
+    4. Проверяет зависимость parent_task_id (родитель должен быть completed).
+    5. Помечает задачу running и запускает обработчик в отдельном потоке.
+
+    Переходы состояний и извлечение задачи выполняются только при свободном
+    слоте, поэтому текущая задача всегда доделывается перед сменой состояния.
 
     Ошибки логируются, цикл продолжает работу после паузы.
     """
-    global _composer_busy, _running
+    global _task_busy, _running
 
     db_config = load_postgres_config()
     pulse_seconds = load_pulse_seconds(db_config)
-   
-    logger.info("Orchestrator started. Pulse interval: %d second(s)", pulse_seconds)
+    sleep_after_minutes = get_sleep_after_minutes(db_config)
+
+    logger.info(
+        "Orchestrator started. Pulse interval: %d second(s), sleep after %s minute(s)",
+        pulse_seconds,
+        sleep_after_minutes,
+    )
 
     while _running:
         try:
-            # === ПРОВЕРКА ТАЙМАУТОВ ===
+            # === ПРОВЕРКА ТАЙМАУТОВ ДИАЛОГОВ ===
             check_dialogue_timeouts(db_config)
-            
-            if not _composer_busy:
-                # === ИЗВЛЕЧЕНИЕ ЗАДАЧИ ПО ПРИОРИТЕТУ ===
-                # 1. Ответ пользователю
-                task = _get_pending_task(db_config, "user_answer_generation")
-                
+
+            current_state = get_current_state(db_config)
+
+            # === ПЕРЕХОДЫ СОСТОЯНИЙ (только при свободном слоте) ===
+            if not _task_busy:
+                pending_active = has_pending_active_task(db_config)
+
+                if current_state in ("sleep", "off") and pending_active:
+                    # Пришло сообщение пользователя — переходим в active и
+                    # фиксируем, какой пользователь инициировал переход.
+                    actor_id = get_actor_of_pending_active_task(db_config)
+                    enter_state(db_config, "active", "user_message", actor_id)
+                    current_state = "active"
+                elif (
+                    current_state == "active"
+                    and not pending_active
+                    and not has_recent_activity(db_config, sleep_after_minutes)
+                ):
+                    # Активных диалогов с недавней активностью нет — уходим в сон.
+                    enter_state(db_config, "sleep", "inactivity_timeout")
+                    current_state = "sleep"
+
+            # === ИЗВЛЕЧЕНИЕ ЗАДАЧИ ПО РЕЖИМУ ТЕКУЩЕГО СОСТОЯНИЯ ===
+            if not _task_busy and current_state in ("sleep", "active"):
+                task = _get_pending_task(db_config, current_state)
+
                 if task:
                     task_id = task["id"]
                     input_data = task["input_data"]
-                    task_type = _get_task_type_name(db_config, task_id)
-                    
+                    task_type = task["task_type"]
+
                     mark_task_running(task_id)
-                    
-                    with _composer_lock:
-                        _composer_busy = True
-                    
-                    # Маппинг типов → обработчиков
+
+                    with _task_lock:
+                        _task_busy = True
+
+                    # Маппинг типов -> обработчиков
                     handlers: Dict[str, Callable] = {
                         "user_answer_generation": _handle_answer_generation,
                     }
-                    
+
                     target = handlers.get(task_type)
                     if not target:
                         complete_task_error(task_id, "orchestrator", f"Unknown task type: {task_type}")
-                        with _composer_lock:
-                            _composer_busy = False
+                        with _task_lock:
+                            _task_busy = False
                         continue
-                    
+
                     threading.Thread(
                         target=target,
                         args=(task_id, input_data),
                         daemon=True,
                         name=f"Orch-{task_type[:10]}-{task_id[:8]}"
                     ).start()
-                    
-                    logger.debug("Launched task %s: %s", task_type, task_id[:8])
-            
+
+                    logger.debug(
+                        "Launched task %s: %s (state=%s)",
+                        task_type, task_id[:8], current_state
+                    )
+
             time.sleep(pulse_seconds)
 
         except Exception as exc:
             logger.exception("Critical error in orchestrator loop: %s", exc)
             time.sleep(pulse_seconds)
+
 
 def start_orchestrator() -> threading.Thread | None:
     """

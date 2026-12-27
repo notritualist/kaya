@@ -32,14 +32,15 @@ kaya/
     │   ├── qwen3_8/        # tokenizer.json for the Qwen3.8 API model (bf16)
     │   └── qwen4/          # tiktoken ranks file for the Qwen4 API model
     ├── src/                # Agent source code (import root)
-    │   ├── main.py         # Entry point: logging + Postgres schema check + dangling-session close + orchestrator + console
+    │   ├── main.py         # Entry point: logging + Postgres schema check + dangling-session close + state init + orchestrator + console
     │   ├── version.py      # Agent version loaded from pyproject.toml
     │   ├── db_manager/     # Agent storage (PostgreSQL, psycopg 3)
     │   │   ├── db_manager.py            # Load Postgres config + ensure schema ready
     │   │   └── migrations/              # Schema migrations
     │   │       ├── pg_migration_manager.py  # Applies pending SQL migrations (ClientCursor)
     │   │       ├── V001_initial.sql         # Initial schema, enums, triggers, seeds
-    │   │       └── V004_llm_metrics.sql     # LLM metrics: llm_metrics (ENUM source/finish_reason), raw raw_response without reasoning_id
+    │   │       ├── V004_llm_metrics.sql     # LLM metrics: llm_metrics (ENUM source/finish_reason), raw raw_response without reasoning_id
+    │   │       └── V005_agent_state.sql     # Agent state off/sleep/active: state schema, lifecycle, task execution_mode, sleep threshold
     │   ├── model_service/  # LLM routing + provider implementations
     │   │   ├── model_service.py          # ModelService router (singleton)
     │   │   └── providers/                # Concrete LLM providers
@@ -47,7 +48,7 @@ kaya/
     │   │       ├── local_llama.py        # Local llama-server provider (HTTP)
     │   │       └── external_dashscope.py # DashScope provider (OpenAI-compatible external API)
     │   ├── orchestrator/   # Background task orchestrator
-    │   │   ├── orchestrator.py          # Background loop: fetch and dispatch tasks
+    │   │   ├── orchestrator.py          # Background loop: state transitions, mode-based task fetch, dispatch
     │   │   ├── orchestrator_entry.py    # Task creation entry point
     │   │   ├── context_builder.py       # Token-budgeted context assembly
     │   │   └── response_composer.py     # Final user response generation
@@ -58,7 +59,9 @@ kaya/
     │   ├── dialog_services/ # Dialogue lifecycle
     │   │   └── dialogue_manager.py      # Timeouts, rotation, dialogue topics
     │   ├── interfaces/     # User interaction interfaces
-    │   │   └── console_interface.py     # Console (prompt_toolkit, hotkeys)
-    │   └── session_services/ # Sessions and user messages
-    │       └── session_manager.py       # Actor binding, sessions, agent-response waiting
+    │   │   └── console_interface.py     # Console (prompt_toolkit, hotkeys, background-task wait stub)
+    │   ├── session_services/ # Sessions and user messages
+    │   │   └── session_manager.py       # Actor binding, sessions, agent-response waiting
+    │   └── state_services/ # Global agent state (off/sleep/active)
+    │       └── agent_state.py           # State lifecycle, sleep threshold, user traceability
     └── llama.cpp/          # llama.cpp git submodule (v1.2.0), local LLM inference

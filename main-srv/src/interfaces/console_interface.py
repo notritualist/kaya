@@ -10,6 +10,7 @@ Features:
 - Binds the OS user to an actor (owner/user) on startup.
 - Creates a new physical session on every console launch.
 - Saves each message and waits for the agent response in the database.
+- Shows a wait stub when the agent is finishing a background task before switching to active.
 - Closes the dialogue and session on exit.
 """
 
@@ -20,6 +21,7 @@ import logging
 import pwd
 import os
 from session_services.session_manager import SessionManager
+from state_services.agent_state import has_running_task
 from prompt_toolkit import PromptSession, print_formatted_text
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.key_binding import KeyBindings
@@ -207,8 +209,14 @@ def run_console_interface(db_config: dict, agent_version: str):
                 # Обновляем время активности сессии
                 session_service.update_activity()
 
-                # Показываем статус обработки
-                status_text = "⚙️  Agent is thinking..."
+                # Показываем статус обработки.
+                # Если агент занят фоновой задачей (например, доделывает её в
+                # состоянии sleep перед переходом в active) — показываем
+                # заглушку ожидания (техническое сообщение консоли, по-английски).
+                if has_running_task(db_config):
+                    status_text = "⏳ Please wait a moment, I need to finish my tasks..."
+                else:
+                    status_text = "⚙️  Agent is thinking..."
                 print(f"\n{status_text}", end="", flush=True)
 
                 # Ожидаем ответ от агента.

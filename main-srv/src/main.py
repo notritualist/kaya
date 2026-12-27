@@ -21,6 +21,7 @@ from version import __version__ as agent_version # Версия агента
 from db_manager.db_manager import load_postgres_config, ensure_postgres_schema_ready
 from orchestrator.orchestrator import start_orchestrator
 from session_services.session_manager import SessionManager
+from state_services.agent_state import close_dangling_state, shutdown as shutdown_agent_state
 from interfaces.console_interface import run_console_interface
 
 
@@ -83,6 +84,7 @@ def main():
     # Инициализация логгирования
     success = False
     logger = setup_logging()
+    postgres_config = None
 
     try:
         # 1. Пишем старт сессии в лог
@@ -99,13 +101,17 @@ def main():
         closed_sessions = SessionManager.close_dangling_sessions(postgres_config)
         logger.info("Closed %d dangling session(s) on startup", closed_sessions)
 
-        # 4. Запускаем фоновый оркестратор задач (daemon-поток)
+        # 4. Очищаем повисшее состояние агента (после краша) и выставляем
+        # начальное состояние sleep до первого сообщения пользователя.
+        close_dangling_state(postgres_config)
+
+        # 5. Запускаем фоновый оркестратор задач (daemon-поток)
         start_orchestrator()
 
         # Флаг успеха поднимаем только после того, как выполнены ВСЕ шаги старта
         success = True
 
-        # 5. Запускаем консольный интерфейс: полный цикл вопрос → ответ.
+        # 6. Запускаем консольный интерфейс: полный цикл вопрос → ответ.
         # Оркестратор работает в фоновом потоке и обрабатывает задачи генерации
         # ответа, которые создаёт интерфейс через orchestrator.on_user_message().
         exit_code = run_console_interface(postgres_config, agent_version)
@@ -117,6 +123,15 @@ def main():
         return 1
 
     finally:
+        # Фиксируем выключение агента (переход в состояние off), если БД была доступна.
+        if postgres_config is not None:
+            try:
+                shutdown_agent_state(postgres_config, "system_shutdown")
+            except Exception as shutdown_error:
+                logger.error(
+                    f"Failed to record agent shutdown state: {shutdown_error}",
+                    exc_info=True,
+                )
         # Итог сессии только логируем: код возврата задают try/except,
         # return внутри finally перехватывал бы его и маскировал ошибки
         if success:
