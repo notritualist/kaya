@@ -6,12 +6,14 @@ kaya/
 ├── LICENSE                 # Project license (AGPL-3.0)
 ├── pyproject.toml          # Project and dependency configuration
 ├── docs/                   # Documentation
-│   ├── README.md           # Project overview (English)
-│   ├── README_ru.md        # Project overview (Russian)
-│   ├── architect.md        # Project file tree (English)
-│   ├── architect_ru.md     # Project file tree (Russian)
-│   ├── DEVLOG.md           # Short changelog for GitHub (English)
-│   └── DEVLOG_ru.md        # Short changelog (Russian)
+│   ├── README.md               # Project overview (English)
+│   ├── README_ru.md            # Project overview (Russian)
+│   ├── DEPLOYMENT_0.1.0.md     # Local deployment guide, release 0.1.0 (English)
+│   ├── DEPLOYMENT_0.1.0_ru.md  # Local deployment guide, release 0.1.0 (Russian)
+│   ├── architect.md            # Project file tree (English)
+│   ├── architect_ru.md         # Project file tree (Russian)
+│   ├── DEVLOG.md               # Short changelog for GitHub (English)
+│   └── DEVLOG_ru.md            # Short changelog (Russian)
 ├── scripts/                # Project helper scripts
 │   ├── gguf_tokenizer.py       # Extract tokenizer.json from GGUF and verify via llama-tokenize
 │   └── gguf_tokenizer.FAQ.md   # Short FAQ for the script (English + Russian)

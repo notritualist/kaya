@@ -1,5 +1,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.13+-3776AB?style=for-the-badge&logo=python&logoColor=white"/>
+  <img src="https://img.shields.io/badge/Version-0.1.0-brightgreen?style=for-the-badge"/>
   <img src="https://img.shields.io/badge/Phase-0-orange?style=for-the-badge"/>
   <img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=for-the-badge"/>
   <img src="https://img.shields.io/badge/Status-Active-success?style=for-the-badge"/>
@@ -32,13 +33,29 @@ The development of such systems is possible only in partnership. Not "user → t
 
 ## What is implemented now
 
-Honestly: **Phase 0**. The basic loop.
+Honestly: **Phase 0**, built out to a fully working end-to-end loop (release **0.1.0**).
 
 ```
 User question → Assembly of current history context → Agent response
 ```
 
 No magic. No pretense that a deep architecture already stands behind this. It is a skeleton onto which a body is being grown. But even here there is a fundamental difference: context is not static — it accumulates and is structured. The agent does not start every conversation from a blank slate.
+
+**What works in 0.1.0:**
+
+- **Console dialogue loop** (`prompt_toolkit`): `Enter` send, `Alt+Enter` new line, `Ctrl+N` new thematic dialogue, `exit`/`Ctrl+D` quit.
+- **PostgreSQL 18 + pgvector storage** with a single base schema migration (`V001_initial.sql`) applied automatically on startup.
+- **Background task orchestrator** with task/step statuses, `FOR UPDATE SKIP LOCKED` pickup and crash recovery (dangling sessions/tasks/state are closed on restart).
+- **Global agent state machine** `off / sleep / active` — from background work to an active dialogue and back.
+- **Strict LLM routing** (exact model names):
+  - local `llama.cpp` / `llama-server` — `Qwen3.5-9B` GGUF (`local-api`, needs a GPU);
+  - external OpenAI-compatible API (DashScope) — `qwen3.8-27b` / `qwen4-35b-a3b` (`external-api`, no GPU).
+- **Model-aware token counting** (HuggingFace `tokenizer.json` + `tiktoken`) and **token-budgeted context assembly** (sticky head + tail, whole-turn trimming).
+- **Sessions & dialogues**: session lifecycle, `sleep_duration`, dialogue rotation.
+- **Unified LLM metrics & artifacts** (`metrics.llm_metrics`, `metrics.llm_artifacts`, raw responses, reasoning).
+- **System prompt placeholders**: `{{current_datetime}}`, `{{knowledge_self}}`, `{{knowledge_user}}`, `{{knowledge_topic}}`.
+
+**Deploy locally:** [DEPLOYMENT_0.1.0.md](DEPLOYMENT_0.1.0.md) — a local `Qwen3.5-9B` on a GPU, or a DashScope API model without a GPU.
 
 For a researcher, this means the following: already at Phase 0, a baseline is fixed — an agent without a system prompt (it will have to define itself later), without RLHF alignment, without a predefined role. Everything that follows is an attempt to show that behavior can be grown from accumulated context and internal state alone. This is a testable hypothesis, not a declaration.
 
@@ -127,7 +144,7 @@ What does not carry over: the attempt to build causality in a vacuum before an e
 | Phase | Status | Content |
 |------|-----------|-----------|
 | **0** | ✅ implemented | Basic loop: question → context → answer. Accumulation of dialogue history |
-| **1** | 🔜 | Three-layer memory. Hypotheses. Vector search over episodes. Persistence across sessions |
+| **1** | 🔜 | Agent semantic memory. Hypotheses. Vector search over episodes. Persistence across sessions |
 | **2** | 📐 design | Affective modulator. Valence. State inertia |
 | **3** | 📐 design | Autonomous RAG: hypotheses → verification → knowledge graph |
 | **4** | 💭 concept | Self-reflection. Reconsolidation. Inner dialogue |
