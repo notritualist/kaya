@@ -1,6 +1,7 @@
 # Kaya Development Log
 
 ## 31/12/2026
+- System prompt `agent_core_identity` (base migration `V001_initial.sql`, no new migration added): the trailing block `<Текущие_дата_и_время>` was renamed to `<Моё_текущее_время>` and got one clarifying line "Это моё собственное текущее время — время моей системы, а не пользователя" so Kaya can tell her own time from the user's. The rendering code is unchanged (`{{current_datetime}}` still substitutes the host's local date/time via `services/local_place.py`). The same text was synced into the live DB with an idempotent `UPDATE` (text md5 matches the seed).
 - Brought Qdrant (vector DB) to a consistent setup: Docker service `kaya_db_qdrant` on image `qdrant/qdrant:v1.21.0` with bind mounts `main-srv/db/qdrant_data` and `main-srv/db/qdrant_snapshots`; fixed the `/healthz` wait comment/timeout, container names and snapshots dir typo in `start-db.sh`; reduced `configs/qdrant_config.yaml` to a client config (`host 127.0.0.1`, `port 6333`, collection `kaya_db` 2560d, `wal_segments_ahead: 0`).
 - Added `load_qdrant_config()` and `ensure_qdrant_collection()` in `db_manager.py` (INT8 quantization, `on_disk_payload`); kept `create_qdrant_collection.py` as a manual script; added `qdrant-client==1.21.0` to dependencies; smoke test: collection is created and idempotent.
 
