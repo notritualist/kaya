@@ -1,0 +1,11 @@
+[Unit]
+Description=Enable NVIDIA GPU Persistent Mode
+After=syslog.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nvidia-smi -pm 1
+ExecStart=/usr/bin/nvidia-smi -i 0 -pl 100
+
+[Install]
+WantedBy=multi-user.target

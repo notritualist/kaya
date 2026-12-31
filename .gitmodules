@@ -1,3 +1,6 @@
 [submodule "main-srv/llama.cpp"]
 	path = main-srv/llama.cpp
 	url = https://github.com/ggml-org/llama.cpp.git
+[submodule "emb-srv/llama.cpp"]
+	path = emb-srv/llama.cpp
+	url = https://github.com/ggml-org/llama.cpp.git

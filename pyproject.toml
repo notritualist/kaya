@@ -10,7 +10,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kaya"
-version = "0.1.0"
+version = "0.2.0"
 description = "Kaya — a self-reflective agent growing in symbiosis with a human"
 readme = "docs/README.md"
 requires-python = ">=3.13"

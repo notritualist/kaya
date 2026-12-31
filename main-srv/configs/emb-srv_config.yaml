@@ -1,0 +1,7 @@
+# Server parameters
+# main-srv/configs/emb-srv_config.yaml
+# Version: 0.1.0
+
+server:
+  host: "192.168.100.3"
+  port: 8081

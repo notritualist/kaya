@@ -1,5 +1,11 @@
 # Kaya Development Log
 
+## 31/12/2026
+- Assembled the physical embedding server `emb-srv` (ASUS PRIME Z370-P, i5-8400, 16 GB RAM in slots DIMM_A2/B2, 250 GB SSD, GTX 1660+ 6 GB, 4U case; NVIDIA driver 580.196.11, CUDA 13.0, toolkit 13.5.1) and launched `llama-server` serving local `Qwen3-Embedding-4B-Q8_0` via `llama.cpp` 1.2.0 (arch 75) for the semantic memory stage.
+- Added systemd units under `emb-srv/systemd/`: `llama-server.service` (embeddings: `--embedding --pooling last --ctx-size 4096 --cache-type-k/v q8_0 --host 0.0.0.0 --port 8081`, `Restart=no`), `nvidia-persistent-mode.service` (persistence mode + 100 W power limit) and `gpu-thermal-guard.service`; thermal guard script `emb-srv/scripts/gpu-thermal-guard.sh` (stops the server at `>= 83°C`); config `main-srv/configs/emb-srv_config.yaml` (`192.168.100.3:8081`).
+- Added the `emb-srv/llama.cpp` git submodule (llama.cpp v1.2.0, commit 7b923e6), compiled separately on emb-srv for arch 75; the `llama-server.service` unit and the test script now use the binary inside the submodule.
+- Bumped the project version `0.1.0 -> 0.2.0` (moving to the semantic memory stage).
+
 ## 27/12/2026
 - Prepared the **0.1.0** release: `docs/README.md` and `docs/README_ru.md` now document the current 0.1.0 functionality (console loop, PostgreSQL storage + single base migration, background orchestrator with crash recovery, `off/sleep/active` state machine, strict local + external LLM routing, token-budgeted context, sessions/dialogues, unified LLM metrics/artifacts, prompt placeholders) while keeping the original project intent; the roadmap's next stage (Phase 1) is now the agent semantic memory.
 - Added local deployment guides tied to the release: `docs/DEPLOYMENT_0.1.0.md` (English) and `docs/DEPLOYMENT_0.1.0_ru.md` (Russian) — how to deploy Kaya 0.1.0 locally with either a local `Qwen3.5-9B` on `llama.cpp` (GPU) or a DashScope API model (no GPU).

@@ -17,6 +17,19 @@ kaya/
 ├── scripts/                # Project helper scripts
 │   ├── gguf_tokenizer.py       # Extract tokenizer.json from GGUF and verify via llama-tokenize
 │   └── gguf_tokenizer.FAQ.md   # Short FAQ for the script (English + Russian)
+├── emb-srv/                # Embedding server for semantic memory (Qwen3-Embedding-4B)
+│   ├── models/             # Embedding model weights (not in git, except .gitkeep)
+│   │   ├── .gitkeep
+│   │   └── Qwen3-Embedding-4B-Q8_0.gguf  # Qwen3-Embedding-4B Q8_0 model (not in git)
+│   ├── scripts/            # emb-srv scripts
+│   │   └── gpu-thermal-guard.sh  # GPU thermal guard: stops llama-server at >= 83°C
+│   ├── systemd/            # emb-srv systemd units
+│   │   ├── llama-server.service          # Embedding llama-server (port 8081, --embedding, pooling last, q8_0 KV)
+│   │   ├── gpu-thermal-guard.service     # Thermal guard autostart
+│   │   └── nvidia-persistent-mode.service # Persistence mode + 100 W power limit
+│   ├── tests/              # Helper test scripts for the server
+│   │   └── test_emb__llama-models.sh     # Manual launcher for the embedding llama-server
+│   └── llama.cpp/          # llama.cpp git submodule (v1.2.0), build for arch 75 (GTX 1660+)
 └── main-srv/               # Main physical server of the agent
     ├── requirements.txt    # Pinned runtime deps (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit)
     ├── configs/            # Local PostgreSQL 18 + pgvector configs
@@ -25,7 +38,8 @@ kaya/
     │   ├── pg_hba.conf           # Access rules (trust — local development)
     │   ├── postgres_config.yaml  # Agent DB connection settings
     │   ├── model_routing.yaml    # LLM routing rules and provider settings
-    │   └── tokenizers.yaml       # model → tokenizer file mapping for token counting
+    │   ├── tokenizers.yaml       # model → tokenizer file mapping for token counting
+    │   └── emb-srv_config.yaml   # Embedding server address (host/port)
     ├── scripts/            # main-srv scripts
     │   ├── start-db.sh     # Start PostgreSQL and wait until ready
     │   └── start_llama-server.sh  # Launch local llama.cpp server for Qwen3.5

@@ -1,0 +1,28 @@
+[Unit]
+Description=Llama.cpp Server for Qwen3-Embedding-4b
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+Group=user
+WorkingDirectory=/home/user/models
+# adjust the llama.cpp submodule path if the clone location differs.
+ExecStart=/home/user/llama.cpp-1.2.0/build/bin/llama-server \
+  -m /home/user/models/Qwen3-Embedding-4B-Q8_0.gguf \
+  --ctx-size 4096 \
+  --pooling last \
+  --batch-size 512 \
+  --ubatch-size 512 \
+  --n-gpu-layers -1 \
+  --cache-type-k q8_0 \
+  --cache-type-v q8_0 \
+  --embedding \
+  --host 0.0.0.0 \
+  --port 8081
+
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

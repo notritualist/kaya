@@ -17,6 +17,19 @@ kaya/
 ├── scripts/                # Вспомогательные скрипты проекта
 │   ├── gguf_tokenizer.py       # Извлечение tokenizer.json из GGUF и проверка через llama-tokenize
 │   └── gguf_tokenizer.FAQ.md   # Краткая справка по скрипту (английский + русский)
+├── emb-srv/                # Сервер эмбеддингов для семантической памяти (Qwen3-Embedding-4B)
+│   ├── models/             # Веса моделей эмбеддингов (в git не хранятся, кроме .gitkeep)
+│   │   ├── .gitkeep
+│   │   └── Qwen3-Embedding-4B-Q8_0.gguf  # Модель эмбеддингов Q8_0 (не в git)
+│   ├── scripts/            # Скрипты сервера emb-srv
+│   │   └── gpu-thermal-guard.sh  # Термосторож GPU: остановка llama-server при >= 83°C
+│   ├── systemd/            # systemd-юниты сервера emb-srv
+│   │   ├── llama-server.service          # llama-server эмбеддингов (порт 8081, --embedding, pooling last, q8_0 KV)
+│   │   ├── gpu-thermal-guard.service     # Автозапуск термосторожа
+│   │   └── nvidia-persistent-mode.service # Persistence mode + power limit 100 Вт
+│   ├── tests/              # Вспомогательные тестовые скрипты сервера
+│   │   └── test_emb__llama-models.sh     # Скрипт ручного запуска llama-server эмбеддингов
+│   └── llama.cpp/          # Git-сабмодуль llama.cpp (v1.2.0), сборка под arch 75 (GTX 1660+)
 └── main-srv/               # Главный физический сервер агента
     ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit)
     ├── configs/            # Конфиги локального PostgreSQL 18 + pgvector
@@ -25,7 +38,8 @@ kaya/
     │   ├── pg_hba.conf           # Правила доступа (trust — локальная разработка)
     │   ├── postgres_config.yaml  # Настройки подключения агента к БД
     │   ├── model_routing.yaml    # Правила роутинга LLM и настройки провайдеров
-    │   └── tokenizers.yaml       # Маппинг «модель → файл токенизатора» для подсчёта токенов
+    │   ├── tokenizers.yaml       # Маппинг «модель → файл токенизатора» для подсчёта токенов
+    │   └── emb-srv_config.yaml   # Адрес сервера эмбеддингов (host/port)
     ├── scripts/            # Скрипты сервера main-srv
     │   ├── start-db.sh     # Запуск PostgreSQL и ожидание готовности
     │   └── start_llama-server.sh  # Запуск локального llama.cpp сервера для Qwen3.5
