@@ -31,17 +31,19 @@ kaya/
 │   │   └── test_emb__llama-models.sh     # Manual launcher for the embedding llama-server
 │   └── llama.cpp/          # llama.cpp git submodule (v1.2.0), build for arch 75 (GTX 1660+)
 └── main-srv/               # Main physical server of the agent
-    ├── requirements.txt    # Pinned runtime deps (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit)
-    ├── configs/            # Local PostgreSQL 18 + pgvector configs
-    │   ├── docker-compose.yaml   # kaya_db_postgres service (pgvector, port 5432, bind mount db/pg_data)
+    ├── requirements.txt    # Pinned runtime deps (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit, qdrant-client)
+    ├── configs/            # Local database configs (PostgreSQL + pgvector, Qdrant)
+    │   ├── docker-compose.yaml   # kaya_db_postgres (pgvector, 5432) and kaya_db_qdrant (6333/6334) services
     │   ├── postgresql.conf       # PostgreSQL tuning for SSD
     │   ├── pg_hba.conf           # Access rules (trust — local development)
-    │   ├── postgres_config.yaml  # Agent DB connection settings
+    │   ├── postgres_config.yaml  # Agent PostgreSQL connection settings
+    │   ├── qdrant_config.yaml    # Qdrant connection settings and kaya_db collection params (2560d)
     │   ├── model_routing.yaml    # LLM routing rules and provider settings
     │   ├── tokenizers.yaml       # model → tokenizer file mapping for token counting
     │   └── emb-srv_config.yaml   # Embedding server address (host/port)
     ├── scripts/            # main-srv scripts
-    │   ├── start-db.sh     # Start PostgreSQL and wait until ready
+    │   ├── start-db.sh     # Start PostgreSQL and Qdrant, wait until ready
+    │   ├── create_qdrant_collection.py  # Manual script to create the Qdrant collection (2560d)
     │   └── start_llama-server.sh  # Launch local llama.cpp server for Qwen3.5
     ├── models/             # Model weights and tokenizers (not in git, except .gitkeep)
     │   ├── qwen3_5/        # Local Qwen3.5 GGUF models + extracted tokenizer.json
@@ -50,8 +52,8 @@ kaya/
     ├── src/                # Agent source code (import root)
     │   ├── main.py         # Entry point: logging + Postgres schema check + dangling-session close + state init + orchestrator + console
     │   ├── version.py      # Agent version loaded from pyproject.toml
-    │   ├── db_manager/     # Agent storage (PostgreSQL, psycopg 3)
-    │   │   ├── db_manager.py            # Load Postgres config + ensure schema ready
+    │   ├── db_manager/     # Agent storage (PostgreSQL + Qdrant)
+    │   │   ├── db_manager.py            # PostgreSQL config/schema + Qdrant config/collection
     │   │   └── migrations/              # Schema migrations
     │   │       ├── pg_migration_manager.py  # Applies pending SQL migrations (ClientCursor)
     │   │       └── V001_initial.sql         # Single base migration: full schema, enums, triggers, seeds (state machine, LLM metrics, sessions, settings, prompts, artifacts)

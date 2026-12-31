@@ -1,6 +1,6 @@
 # /main-srv/configs/docker-compose.yaml
 #
-# Local PostgreSQL 18 + pgvector for kaya.
+# Local PostgreSQL 18 + pgvector and Qdrant for kaya.
 # Start: main-srv/scripts/start-db.sh
 #   (docker compose -p kaya --env-file /opt/kaya/.env \
 #       -f /opt/kaya/main-srv/configs/docker-compose.yaml up -d)
@@ -19,6 +19,12 @@
 # The container creates the role "kaya" and the database "kaya_db_postgres".
 # Schemas and tables (and the "vector" extension) are created by migration V001,
 # not by an init script.
+#
+# Qdrant (vector DB) persists data and snapshots via the bind mounts
+# main-srv/db/qdrant_data and main-srv/db/qdrant_snapshots (under db/, ignored
+# by git). Qdrant server settings use image defaults; agent-side connection
+# and collection parameters live in configs/qdrant_config.yaml and are applied
+# by the agent itself.
 
 services:
   kaya_db_postgres:
@@ -46,3 +52,14 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  kaya_db_qdrant:
+    image: qdrant/qdrant:v1.21.0
+    container_name: kaya_db_qdrant
+    restart: unless-stopped
+    volumes:
+      - ../db/qdrant_data:/qdrant/storage
+      - ../db/qdrant_snapshots:/qdrant/snapshots
+    ports:
+      - "6333:6333"
+      - "6334:6334"

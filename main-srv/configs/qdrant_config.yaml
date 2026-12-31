@@ -1,0 +1,49 @@
+# /main-srv/configs/qdrant_config.yaml
+#
+# Agent-side Qdrant connection settings and collection creation parameters.
+# Read by db_manager.load_qdrant_config() and applied by
+# db_manager.ensure_qdrant_collection(). Qdrant server settings stay at their
+# defaults (see configs/docker-compose.yaml); data/snapshots are persisted via
+# bind mounts in main-srv/db/.
+host: "127.0.0.1"
+port: 6333
+collection_name: "kaya_db"
+vector_size: 2560
+
+# ============================================================
+# Параметры создания коллекции (create_collection).
+# ============================================================
+collection:
+  vectors:
+    distance: COSINE
+    on_disk: false
+
+  hnsw:
+    m: 16
+    ef_construct: 100
+    full_scan_threshold: 10000
+    max_indexing_threads: 0
+    on_disk: false
+
+  optimizers:
+    deleted_threshold: 0.2
+    vacuum_min_vector_number: 1000
+    default_segment_number: 2
+    memmap_threshold: 10000
+    indexing_threshold: 10000
+    flush_interval_sec: 5
+    max_optimization_threads: 2
+
+  wal:
+    wal_capacity_mb: 1024
+    wal_segments_ahead: 0
+
+  quantization:
+    enabled: true
+    type: INT8
+    quantile: 0.99
+    always_ram: true
+
+  on_disk_payload: true
+  replication_factor: 1
+  shard_number: 1

@@ -1,6 +1,9 @@
 # Журнал разработки Kaya
 
 ## 31/12/2026
+- Qdrant (векторная БД) приведён в единый вид: Docker-сервис `kaya_db_qdrant` на образе `qdrant/qdrant:v1.21.0` с bind-томами `main-srv/db/qdrant_data` и `main-srv/db/qdrant_snapshots`; в `start-db.sh` исправлены комментарий и таймаут ожидания `/healthz`, имена контейнеров и опечатка каталога; `configs/qdrant_config.yaml` сведён к клиентскому конфигу (`host 127.0.0.1`, `port 6333`, коллекция `kaya_db` 2560d, `wal_segments_ahead: 0`).
+- В `db_manager.py` добавлены `load_qdrant_config()` и `ensure_qdrant_collection()` (INT8-квантование, `on_disk_payload`); `create_qdrant_collection.py` оставлен ручным скриптом; в зависимости добавлен `qdrant-client==1.21.0`; smoke-тест: коллекция создаётся и идемпотентна.
+
 - Собран физический сервер эмбеддингов `emb-srv` (ASUS PRIME Z370-P, i5-8400, 16 ГБ ОЗУ в слотах DIMM_A2/B2, SSD 250 ГБ, GTX 1660+ 6 ГБ, корпус 4U; драйвер NVIDIA 580.196.11, CUDA 13.0, toolkit 13.5.1) и запущен `llama-server` с локальной `Qwen3-Embedding-4B-Q8_0` на `llama.cpp` 1.2.0 (arch 75) — сервер для семантической памяти.
 - Добавлены systemd-юниты `emb-srv/systemd/`: `llama-server.service` (эмбеддинги: `--embedding --pooling last --ctx-size 4096 --cache-type-k/v q8_0 --host 0.0.0.0 --port 8081`, `Restart=no`), `nvidia-persistent-mode.service` (persistence mode + power limit 100 Вт) и `gpu-thermal-guard.service`; скрипт-термосторож `emb-srv/scripts/gpu-thermal-guard.sh` (останавливает сервер при `>= 83°C`); конфиг `main-srv/configs/emb-srv_config.yaml` (`192.168.100.3:8081`).
 - Добавлен git-сабмодуль `emb-srv/llama.cpp` (llama.cpp v1.2.0, коммит 7b923e6) — компилируется на emb-srv отдельно под arch 75; systemd-юнит `llama-server.service` и тест-скрипт переведены на бинарник внутри сабмодуля.

@@ -31,17 +31,19 @@ kaya/
 │   │   └── test_emb__llama-models.sh     # Скрипт ручного запуска llama-server эмбеддингов
 │   └── llama.cpp/          # Git-сабмодуль llama.cpp (v1.2.0), сборка под arch 75 (GTX 1660+)
 └── main-srv/               # Главный физический сервер агента
-    ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit)
-    ├── configs/            # Конфиги локального PostgreSQL 18 + pgvector
-    │   ├── docker-compose.yaml   # Сервис kaya_db_postgres (pgvector, порт 5432, bind-том db/pg_data)
+    ├── requirements.txt    # Зафиксированные runtime-зависимости (numpy, PyYAML, tokenizers, psycopg 3, httpx, tiktoken, prompt_toolkit, qdrant-client)
+    ├── configs/            # Конфиги локальных БД (PostgreSQL + pgvector, Qdrant)
+    │   ├── docker-compose.yaml   # Сервисы kaya_db_postgres (pgvector, 5432) и kaya_db_qdrant (6333/6334)
     │   ├── postgresql.conf       # Тюнинг PostgreSQL под SSD
     │   ├── pg_hba.conf           # Правила доступа (trust — локальная разработка)
-    │   ├── postgres_config.yaml  # Настройки подключения агента к БД
+    │   ├── postgres_config.yaml  # Настройки подключения агента к PostgreSQL
+    │   ├── qdrant_config.yaml    # Настройки подключения к Qdrant и параметры коллекции kaya_db (2560d)
     │   ├── model_routing.yaml    # Правила роутинга LLM и настройки провайдеров
     │   ├── tokenizers.yaml       # Маппинг «модель → файл токенизатора» для подсчёта токенов
     │   └── emb-srv_config.yaml   # Адрес сервера эмбеддингов (host/port)
     ├── scripts/            # Скрипты сервера main-srv
-    │   ├── start-db.sh     # Запуск PostgreSQL и ожидание готовности
+    │   ├── start-db.sh     # Запуск PostgreSQL и Qdrant, ожидание готовности
+    │   ├── create_qdrant_collection.py  # Ручной скрипт создания коллекции Qdrant (2560d)
     │   └── start_llama-server.sh  # Запуск локального llama.cpp сервера для Qwen3.5
     ├── models/             # Веса и токенизаторы моделей (в git не хранятся, кроме .gitkeep)
     │   ├── qwen3_5/        # Локальные GGUF Qwen3.5 + извлечённые tokenizer.json
@@ -50,8 +52,8 @@ kaya/
     ├── src/                # Исходный код агента (корень импортов)
     │   ├── main.py         # Точка входа: логи + проверка схемы Postgres + закрытие зависших сессий + инициализация состояния + оркестратор + консоль
     │   ├── version.py      # Версия агента из pyproject.toml
-    │   ├── db_manager/     # Хранилище агента (PostgreSQL, psycopg 3)
-    │   │   ├── db_manager.py            # Загрузка конфига Postgres + проверка схемы
+    │   ├── db_manager/     # Хранилище агента (PostgreSQL + Qdrant)
+    │   │   ├── db_manager.py            # Конфиг/схема PostgreSQL, конфиг/коллекция Qdrant
     │   │   └── migrations/              # Миграции схемы
     │   │       ├── pg_migration_manager.py  # Применение pending SQL-миграций (ClientCursor)
     │   │       └── V001_initial.sql         # Единая базовая миграция: вся схема, enum-ы, триггеры, сиды (состояния агента, метрики LLM, сессии, настройки, промпты, артефакты)
