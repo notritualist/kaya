@@ -977,11 +977,11 @@ BEGIN
             E'</Моё_текущее_время>\n',
             '{
                 "model_name": "Qwen3.5-9B-UD-Q4_K_XL.gguf",
-                "temperature": 0.9,
+                "temperature": 0.8,
                 "top_p": 0.95,
                 "top_k": 20,
                 "min_p": 0,
-                "max_tokens": 131072,
+                "max_tokens": 32768,
                 "presence_penalty": 1.5,
                 "repetition_penalty": 1.0,
                 "stop": ["<|im_end|>"],

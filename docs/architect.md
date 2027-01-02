@@ -56,7 +56,8 @@ kaya/
     │   │   ├── db_manager.py            # PostgreSQL config/schema + Qdrant config/collection
     │   │   └── migrations/              # Schema migrations
     │   │       ├── pg_migration_manager.py  # Applies pending SQL migrations (ClientCursor)
-    │   │       └── V001_initial.sql         # Single base migration: full schema, enums, triggers, seeds (state machine, LLM metrics, sessions, settings, prompts, artifacts)
+    │   │       ├── V001_initial.sql         # Single base migration: full schema, enums, triggers, seeds (state machine, LLM metrics, sessions, settings, prompts, artifacts)
+    │   │       └── V002_semantic_memory.sql # Semantic memory (phase 1): schema semantic_memory, candidates sm_row, extraction log, dictionaries, settings.semantic_memory, task/step types, worker prompts
     │   ├── model_service/  # LLM routing + provider implementations
     │   │   ├── model_service.py          # ModelService router (singleton)
     │   │   └── providers/                # Concrete LLM providers
@@ -71,13 +72,32 @@ kaya/
     │   ├── services/       # Shared services
     │   │   ├── service_metrics.py       # Task/step statuses, LLM metrics and artifacts
     │   │   ├── tokens_counter.py        # Token counting (HF tokenizer.json + tiktoken)
+    │   │   ├── console_notices.py       # Owner console notices: notice text builder and printing from background threads
     │   │   └── local_place.py           # Local host date/time (Debian) for the system prompt
     │   ├── dialog_services/ # Dialogue lifecycle
-    │   │   └── dialogue_manager.py      # Timeouts, rotation, dialogue topics
+    │   │   └── dialogue_manager.py      # Timeouts, rotation, dialogue topics, semantic extraction signal on close
     │   ├── interfaces/     # User interaction interfaces
-    │   │   └── console_interface.py     # Console (prompt_toolkit, hotkeys, background-task wait stub)
+    │   │   └── console_interface.py     # Console (prompt_toolkit, hotkeys, wait stub, patch_stdout for owner notices)
     │   ├── session_services/ # Sessions and user messages
     │   │   └── session_manager.py       # Actor binding, sessions, agent-response waiting
-    │   └── state_services/ # Global agent state (off/sleep/active)
-    │       └── agent_state.py           # State lifecycle, sleep threshold, user traceability
+    │   ├── state_services/ # Global agent state (off/sleep/active)
+    │   │   └── agent_state.py           # State lifecycle, sleep threshold, user traceability
+    │   └── memory/         # Agent semantic memory
+    │       └── semantic_memory/     # Semantic memory (candidates, extraction, normalization)
+    │           ├── settings.py          # settings.semantic_memory constants and loader
+    │           ├── hashing.py           # Content hash and normalization guard (numbers/names/negations)
+    │           ├── extraction.py        # Extraction rules: chunking, context header, quote, anti-echo, source rules by knowledge class, dictionary type rendering into the prompt
+    │           ├── normalization.py     # Candidate versioning: no-op by hash / new version
+    │           ├── facade.py            # DB access: raw candidates, classification, tasks, prompts, dictionaries
+    │           └── workers/             # Semantic memory workers (sleep mode)
+    │               ├── common.py            # Shared LLM call + metrics/artifacts
+    │               ├── extract_semantics.py # Extraction worker (semantic_extraction, raw candidates without type)
+    │               ├── classify.py          # Classification worker driven by the node_types dictionary (semantic_classify, no CoT)
+    │               └── normalize.py         # Normalization worker (semantic_normalization)
+    ├── tests/              # Unit tests (pytest, pure logic without DB)
+    │   ├── conftest.py
+    │   ├── test_hashing.py
+    │   ├── test_extraction.py
+    │   ├── test_normalization.py
+    │   └── test_console_notices.py
     └── llama.cpp/          # llama.cpp git submodule (v1.2.0), local LLM inference

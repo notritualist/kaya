@@ -21,9 +21,11 @@ import logging
 import pwd
 import os
 from session_services.session_manager import SessionManager
+from services.console_notices import enable_owner_console, disable_owner_console
 from state_services.agent_state import has_running_task
 from prompt_toolkit import PromptSession, print_formatted_text
 from prompt_toolkit.formatted_text import HTML
+from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 
@@ -154,6 +156,8 @@ def run_console_interface(db_config: dict, agent_version: str):
 
     # Строго допустимые значения из session_close_reason ENUM
     exit_reason: str = "unknown"
+    # Контекст patch_stdout (включается ниже, выключается в finally)
+    stdout_patch = None
 
     try:
         # === ШАГ 3: Привязка пользователя к актору owner ===
@@ -177,6 +181,15 @@ def run_console_interface(db_config: dict, agent_version: str):
         prompt_session = create_prompt_session(session_service)
 
         # === ШАГ 7: Основной цикл диалога ===
+        # Уведомления в консоль (например, о собранных кандидатах семантической
+        # памяти) печатает фоновый поток оркестратора; patch_stdout позволяет
+        # такому print() выводиться над активным промптом, не ломая верстку.
+        # Включаем только для консольного пользователя типа owner.
+        if session_service.actor_type == "owner":
+            enable_owner_console()
+        stdout_patch = patch_stdout()
+        stdout_patch.__enter__()
+
         while True:
             try:
                 # Получаем многострочный ввод
@@ -256,6 +269,10 @@ def run_console_interface(db_config: dict, agent_version: str):
     finally:
         logger.info(f"Closing dialog session with reason: {exit_reason}")
        
+        if stdout_patch is not None:
+            stdout_patch.__exit__(None, None, None)
+        disable_owner_console()
+
         session_service.close_session(reason=exit_reason)
         _print_status("Session completed. Data saved to DB.", True)
         

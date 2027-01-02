@@ -10,6 +10,8 @@ Responsibilities:
 - Close dangling dialogues on system startup.
 - Update dialogue last_activity_at when a message is stored.
 - Autofill dialogue_topic from the first user message without an LLM call.
+- Signal semantic memory extraction (enqueue semantic_extraction) when a
+  dialogue is closed (timeout, rotation, session end or startup cleanup).
 
 All functions work directly with PostgreSQL via psycopg 3 and keep no state
 in memory, which makes them safe for concurrent users.
@@ -163,6 +165,21 @@ def update_dialogue_topic_if_empty(db_config: dict, dialogue_id: str, text: str)
         conn.close()
 
 
+def _signal_extraction(dialogue_id: str) -> None:
+    """
+    Сигнализирует воркеру семантической памяти о закрытии диалога.
+
+    Ставит фоновую задачу semantic_extraction (режим сна). Ошибка постановки
+    не должна ломать закрытие диалога — она только логируется. Импорт фасада
+    ленивый, чтобы избежать циклических зависимостей на уровне модуля.
+    """
+    try:
+        from memory.semantic_memory.facade import enqueue_extraction
+        enqueue_extraction(dialogue_id)
+    except Exception as exc:
+        logger.warning("Failed to signal semantic extraction for %s: %s", dialogue_id, exc)
+
+
 def check_dialogue_timeouts(db_config: dict) -> int:
     """
     Закрывает все диалоги, у которых last_activity_at старше таймаута inactivity_timeout_minutes.
@@ -204,10 +221,14 @@ def check_dialogue_timeouts(db_config: dict) -> int:
         
         count = cur.rowcount
         conn.commit()
-        
+
+        # Сигнализируем извлечение семантики по каждому закрытому диалогу.
+        for dialogue_id in dialogue_ids:
+            _signal_extraction(dialogue_id)
+
         if count > 0:
             logger.debug(f"Closed {count} dialogue(s) due to inactivity timeout ({timeout_minutes} min)")
-        
+
         return count
 
     except Exception:
@@ -304,6 +325,8 @@ def close_active_dialogue(db_config: dict, session_id: str, actor_id: str, reaso
             _close_dialogue(cur, dialogue_id, reason)
             logger.info(f"Active dialogue {dialogue_id[:8]} closed with reason: {reason}")
             conn.commit()
+            # Сигнализируем извлечение семантики по закрытому диалогу.
+            _signal_extraction(dialogue_id)
         else:
             logger.debug("No active dialogue to close for this session/actor.")
             
@@ -327,11 +350,16 @@ def close_dangling_dialogues(db_config: dict) -> int:
                 SET status = 'completed', reason = 'system_restart'::dialog_close_reason, end_at = NOW()
                 WHERE status = 'active'
                 AND session_id IN (SELECT id FROM users.sessions WHERE status = 'active')
+                RETURNING id
             """)
-            count = cur.rowcount
+            closed_ids = [str(row[0]) for row in cur.fetchall()]
+            count = len(closed_ids)
             conn.commit()
+            # Сигнализируем извлечение семантики по зависшим диалогам.
+            for dialogue_id in closed_ids:
+                _signal_extraction(dialogue_id)
             if count > 0:
-                logger.warning(f"Closed {count} dangling dialogues on startup.")
+                logger.warning(f"Closed {count} dangling dialogue(s) on startup.")
             return count
     except Exception as e:
         logger.error(f"Error closing dangling dialogues: {e}", exc_info=True)

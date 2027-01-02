@@ -14,6 +14,8 @@ Responsibilities:
 - Picks only tasks whose type execution_mode matches the current agent state.
 - Skips tasks whose parent_task_id is not completed yet.
 - Dispatches user_answer_generation tasks to response_composer.
+- Dispatches semantic_extraction and semantic_normalization tasks (sleep mode)
+  to the semantic memory workers.
 - Closes timed-out dialogues on every pulse via check_dialogue_timeouts.
 - Marks pending/running tasks and steps as failed on startup.
 - Reads the pulse interval and sleep inactivity threshold from settings.state.
@@ -206,6 +208,75 @@ def _handle_answer_generation(task_id: str, input_data: dict) -> None:
         with _task_lock:
             _task_busy = False
 
+
+def _handle_semantic_extraction(task_id: str, input_data: dict) -> None:
+    """
+    Обработчик задачи извлечения семантической памяти (semantic_extraction).
+
+    Запускается в отдельном потоке. Импорт воркера выполняется лениво, чтобы
+    не создавать циклических импортов. Флаг занятости всегда сбрасывается.
+    """
+    global _task_busy
+    try:
+        from memory.semantic_memory.workers.extract_semantics import extract_semantics_task
+        extract_semantics_task(task_id=task_id, input_data=input_data)
+    except Exception as exc:
+        logger.exception("Error in semantic extraction worker (task_id=%s): %s", task_id[:8], exc)
+        complete_task_error(
+            task_id=task_id,
+            error_module="semantic_extraction",
+            error_message=str(exc),
+        )
+    finally:
+        with _task_lock:
+            _task_busy = False
+
+
+def _handle_semantic_classify(task_id: str, input_data: dict) -> None:
+    """
+    Обработчик задачи классификации семантической памяти (semantic_classify).
+
+    Запускается в отдельном потоке. Импорт воркера выполняется лениво.
+    Флаг занятости всегда сбрасывается.
+    """
+    global _task_busy
+    try:
+        from memory.semantic_memory.workers.classify import classify_task
+        classify_task(task_id=task_id, input_data=input_data)
+    except Exception as exc:
+        logger.exception("Error in semantic classify worker (task_id=%s): %s", task_id[:8], exc)
+        complete_task_error(
+            task_id=task_id,
+            error_module="semantic_classify",
+            error_message=str(exc),
+        )
+    finally:
+        with _task_lock:
+            _task_busy = False
+
+
+def _handle_semantic_normalization(task_id: str, input_data: dict) -> None:
+    """
+    Обработчик задачи нормализации семантической памяти (semantic_normalization).
+
+    Запускается в отдельном потоке. Импорт воркера выполняется лениво.
+    Флаг занятости всегда сбрасывается.
+    """
+    global _task_busy
+    try:
+        from memory.semantic_memory.workers.normalize import normalize_task
+        normalize_task(task_id=task_id, input_data=input_data)
+    except Exception as exc:
+        logger.exception("Error in semantic normalization worker (task_id=%s): %s", task_id[:8], exc)
+        complete_task_error(
+            task_id=task_id,
+            error_module="semantic_normalization",
+            error_message=str(exc),
+        )
+    finally:
+        with _task_lock:
+            _task_busy = False
+
  
 def load_pulse_seconds(db_config: dict) -> int:
     """Загружает orchestrator_pulse_seconds из settings.state"""
@@ -298,6 +369,9 @@ def _orchestrator_loop():
                     # Маппинг типов -> обработчиков
                     handlers: Dict[str, Callable] = {
                         "user_answer_generation": _handle_answer_generation,
+                        "semantic_extraction": _handle_semantic_extraction,
+                        "semantic_classify": _handle_semantic_classify,
+                        "semantic_normalization": _handle_semantic_normalization,
                     }
 
                     target = handlers.get(task_type)

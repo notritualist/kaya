@@ -56,7 +56,8 @@ kaya/
     │   │   ├── db_manager.py            # Конфиг/схема PostgreSQL, конфиг/коллекция Qdrant
     │   │   └── migrations/              # Миграции схемы
     │   │       ├── pg_migration_manager.py  # Применение pending SQL-миграций (ClientCursor)
-    │   │       └── V001_initial.sql         # Единая базовая миграция: вся схема, enum-ы, триггеры, сиды (состояния агента, метрики LLM, сессии, настройки, промпты, артефакты)
+    │   │       ├── V001_initial.sql         # Единая базовая миграция: вся схема, enum-ы, триггеры, сиды (состояния агента, метрики LLM, сессии, настройки, промпты, артефакты)
+    │   │       └── V002_semantic_memory.sql # Семантическая память (фаза 1): схема semantic_memory, кандидаты sm_row, журнал извлечения, справочники, settings.semantic_memory, типы задач/шагов, промпты воркеров
     │   ├── model_service/  # Роутинг LLM + реализации провайдеров
     │   │   ├── model_service.py          # Роутер ModelService (singleton)
     │   │   └── providers/                # Конкретные LLM-провайдеры
@@ -71,13 +72,32 @@ kaya/
     │   ├── services/       # Общие сервисы
     │   │   ├── service_metrics.py       # Статусы задач/шагов, метрики и артефакты LLM
     │   │   ├── tokens_counter.py        # Подсчёт токенов (HF tokenizer.json + tiktoken)
+    │   │   ├── console_notices.py       # Уведомления в консоль владельца (owner): текст-заглушка и печать из фоновых потоков
     │   │   └── local_place.py           # Локальные дата/время хоста (Debian) для системного промпта
     │   ├── dialog_services/ # Жизненный цикл диалогов
-    │   │   └── dialogue_manager.py      # Таймауты, ротация, темы диалогов
+    │   │   └── dialogue_manager.py      # Таймауты, ротация, темы диалогов, сигнал извлечения семантики при закрытии
     │   ├── interfaces/     # Пользовательские интерфейсы
-    │   │   └── console_interface.py     # Консоль (prompt_toolkit, горячие клавиши, заглушка ожидания фоновой задачи)
+    │   │   └── console_interface.py     # Консоль (prompt_toolkit, горячие клавиши, заглушка ожидания, patch_stdout для уведомлений owner)
     │   ├── session_services/ # Сессии и сообщения пользователя
     │   │   └── session_manager.py       # Привязка акторов, сессии, ожидание ответа агента
-    │   └── state_services/ # Глобальное состояние агента (off/sleep/active)
-    │       └── agent_state.py           # Жизненный цикл состояния, порог сна, трассировка пользователя
+    │   ├── state_services/ # Глобальное состояние агента (off/sleep/active)
+    │   │   └── agent_state.py           # Жизненный цикл состояния, порог сна, трассировка пользователя
+    │   └── memory/         # Семантическая память агента
+    │       └── semantic_memory/     # Семантическая память (кандидаты, извлечение, нормализация)
+    │           ├── settings.py          # Константы и загрузчик настроек settings.semantic_memory
+    │           ├── hashing.py           # Хеш content и гард нормализации (числа/имена/отрицания)
+    │           ├── extraction.py        # Правила извлечения: чанки, заголовок контекста, цитата, анти-эхо, source-правила по классу знания, рендер типов справочника в промпт
+    │           ├── normalization.py     # Версионность кандидата: no-op по хешу / новая версия
+    │           ├── facade.py            # Доступ к БД: сырые кандидаты, классификация, задачи, промпты, справочники
+    │           └── workers/             # Воркеры семантической памяти (режим сна)
+    │               ├── common.py            # Общий вызов LLM + метрики/артефакты
+    │               ├── extract_semantics.py # Воркер извлечения (semantic_extraction, сырые кандидаты без типа)
+    │               ├── classify.py          # Воркер классификации по справочнику node_types (semantic_classify, без CoT)
+    │               └── normalize.py         # Воркер нормализации (semantic_normalization)
+    ├── tests/              # Модульные тесты (pytest, чистая логика без БД)
+    │   ├── conftest.py
+    │   ├── test_hashing.py
+    │   ├── test_extraction.py
+    │   ├── test_normalization.py
+    │   └── test_console_notices.py
     └── llama.cpp/          # Git-сабмодуль llama.cpp (v1.2.0), локальный инференс LLM

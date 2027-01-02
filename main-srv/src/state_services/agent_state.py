@@ -244,18 +244,21 @@ def get_sleep_after_minutes(db_config: dict) -> float:
 
 def has_recent_activity(db_config: dict, minutes: float) -> bool:
     """
-    Проверяет, есть ли активный диалог с недавней активностью.
+    Проверяет, была ли недавняя активность в каком-либо диалоге за окно minutes.
 
     Используется оркестратором, чтобы понять, остаётся ли агент в active.
-    Активность диалога хранится в dialogues.dialogues.last_activity_at
-    и обновляется при каждом сообщении пользователя.
+    Активность хранится в dialogues.dialogues.last_activity_at и обновляется
+    при каждом сообщении. Статус диалога НЕ учитывается специально: после
+    Ctrl+N текущий диалог закрывается (status='completed'), но недавняя
+    активность должна удерживать агента в active до истечения таймаута
+    неактивности, а не усыплять его мгновенно.
 
     Args:
         db_config: параметры подключения к PostgreSQL
         minutes: окно неактивности в минутах (порог перехода в sleep)
 
     Returns:
-        bool: True, если есть активный диалог с last_activity_at не старше окна.
+        bool: True, если есть диалог с last_activity_at не старше окна.
     """
     with psycopg.connect(**db_config) as conn:
         with conn.cursor() as cur:
@@ -263,8 +266,7 @@ def has_recent_activity(db_config: dict, minutes: float) -> bool:
                 SELECT EXISTS (
                     SELECT 1
                     FROM dialogues.dialogues
-                    WHERE status = 'active'::public.dialog_status
-                      AND last_activity_at >= NOW() - (%s * INTERVAL '1 minute')
+                    WHERE last_activity_at >= NOW() - (%s * INTERVAL '1 minute')
                 )
             """, (minutes,))
             row = cur.fetchone()
